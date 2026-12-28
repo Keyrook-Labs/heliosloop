@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import crew
+from .audit import audit_filename, build_audit, configured_secrets
 from .config import Settings
 from .db import Store
 from .debrief import build_debrief
@@ -25,7 +26,7 @@ from .scenarios import craft_from_dict, new_craft, parse_scenario
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "1.3.0"
+VERSION = "1.5.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:
@@ -80,19 +81,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="invalid Twilio signature")
 
     def console_key_ok(headers: Any, subprotocols: list[str]) -> bool:
-        key = settings.console_api_key
+        key = settings.console_api_key.encode()
         if not key:
             return True
+        # Compare bytes: compare_digest raises on non-ASCII str, which a header can carry.
         offered = headers.get("x-console-api-key", "")
-        if offered and hmac.compare_digest(offered, key):
+        if offered and hmac.compare_digest(offered.encode(), key):
             return True
         for p in subprotocols:
-            if p.startswith("auth.") and hmac.compare_digest(p[5:], key):
+            if p.startswith("auth.") and hmac.compare_digest(p[5:].encode(), key):
                 return True
         return False
 
     def session_needs_key(session_id: str) -> bool:
         return not session_id.startswith("SIM-")
+
+    def load_mission(session_id: str) -> dict[str, Any]:
+        """A session's spacecraft, caller and wire counters, from memory if it is live."""
+        live = ctx.sessions.get(session_id)
+        if live:
+            return {"craft": live.craft, "transport": live.mode, "wire": live.wire_stats, "caller_id": live.caller_id, "live": True}
+        row = store.load_session(session_id)
+        if not row:
+            raise HTTPException(404, "unknown session")
+        return {
+            "craft": craft_from_dict(row["state"].get("craft", {})),
+            "transport": row["mode"],
+            "wire": {**fresh_wire_stats(), **row["state"].get("wire", {})},
+            "caller_id": row["caller_id"],
+            "live": False,
+        }
 
     # ---------------------------------------------------------------- REST
     @app.get("/api/health")
@@ -202,16 +220,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_debrief(session_id: str, request: Request) -> dict[str, Any]:
         if session_needs_key(session_id) and not console_key_ok(request.headers, []):
             raise HTTPException(401, "console key required")
-        live = ctx.sessions.get(session_id)
-        if live:
-            craft, transport, wire = live.craft, live.mode, live.wire_stats
-        else:
-            row = store.load_session(session_id)
-            if not row:
-                raise HTTPException(404, "unknown session")
-            craft = craft_from_dict(row["state"].get("craft", {}))
-            transport, wire = row["mode"], {**fresh_wire_stats(), **row["state"].get("wire", {})}
-        return build_debrief(session_id=session_id, transport=transport, craft=craft, events=store.events(session_id), wire=wire)
+        m = load_mission(session_id)
+        return build_debrief(session_id=session_id, transport=m["transport"], craft=m["craft"], events=store.events(session_id), wire=m["wire"])
+
+    @app.get("/api/sessions/{session_id}/audit")
+    async def get_audit(session_id: str, request: Request) -> Response:
+        # A bulk export of the call: unlike the session views, SIM- sessions need the key too.
+        if not console_key_ok(request.headers, []):
+            if request.headers.get("x-console-api-key"):
+                raise HTTPException(403, "invalid console key")
+            raise HTTPException(401, "console key required")
+        document = build_audit(
+            session_id=session_id,
+            events=store.events(session_id),
+            recorded=store.wire_log(session_id),
+            configured=configured_secrets(settings),
+            server_version=VERSION,
+            **load_mission(session_id),
+        )
+        filename = audit_filename(document["mission"]["scenario"], document["session"]["id"])
+        return Response(
+            content=json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8", "replace"),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+        )
 
     @app.post("/api/sessions/{session_id}/reset")
     async def reset_session(session_id: str, request: Request) -> dict[str, Any]:
@@ -228,7 +260,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state = {**row["state"], "craft": asdict(craft)}
         state.update(loop=1, claire_rattled=True, claire_lang="en-US", claire_contacts=0, learned=[], wire=fresh_wire_stats())
         store.save_session(session_id, row["caller_id"], row["mode"], state, "active")
-        store.add_event(session_id, "reset", {})
+        store.add_event(session_id, "reset", {"wire_id": store.last_wire_id(session_id)})
         return {"ok": True, "live": False, "craft": craft.to_dict()}
 
     # ----------------------------------------------------------- websockets
@@ -245,6 +277,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(msg, dict):
+                    if transport == "sim" and msg.get("type") == "setup":
+                        raw_sid = msg.get("callSid") or msg.get("sessionId") or ""
+                        if raw_sid and not str(raw_sid).startswith("SIM-"):
+                            await ws.close(code=1008)
+                            return
                     await session.handle(msg)
         except WebSocketDisconnect:
             pass

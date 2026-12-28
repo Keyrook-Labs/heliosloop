@@ -1,4 +1,4 @@
-"""SQLite (WAL) persistence: sessions, flight-loop transcript, interrupt events, returning callers."""
+"""SQLite (WAL) persistence: sessions, flight-loop transcript, interrupt events, wire frames, returning callers."""
 from __future__ import annotations
 
 import json
@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS events (
     type TEXT NOT NULL,
     payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS wire (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    ts REAL NOT NULL,
+    met TEXT NOT NULL,
+    dir TEXT NOT NULL,
+    frame TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wire_session ON wire(session_id, id);
 CREATE TABLE IF NOT EXISTS callers (
     caller_id TEXT PRIMARY KEY,
     calls INTEGER NOT NULL DEFAULT 0,
@@ -152,6 +161,24 @@ class Store:
         with self._lock:
             rows = self._conn.execute(q + " ORDER BY id", args).fetchall()
         return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+
+    # ------------------------------------------------------------------- wire
+    def add_wire(self, session_id: str, met: str, direction: str, frame: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO wire (session_id, ts, met, dir, frame) VALUES (?,?,?,?,?)",
+                (session_id, time.time(), met, direction, json.dumps(frame)),
+            )
+
+    def wire_log(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM wire WHERE session_id=? ORDER BY id", (session_id,)).fetchall()
+        return [{**dict(r), "frame": json.loads(r["frame"])} for r in rows]
+
+    def last_wire_id(self, session_id: str) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT MAX(id) FROM wire WHERE session_id=?", (session_id,)).fetchone()
+        return row[0] or 0
 
     # ---------------------------------------------------------------- callers
     def get_caller(self, caller_id: str) -> dict[str, Any] | None:

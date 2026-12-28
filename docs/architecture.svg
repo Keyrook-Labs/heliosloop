@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 730" font-family="IBM Plex Sans, system-ui, sans-serif">
-  <rect width="1140" height="730" fill="#171B18"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 748" font-family="IBM Plex Sans, system-ui, sans-serif">
+  <rect width="1140" height="748" fill="#171B18"/>
   <text x="28" y="40" fill="#EFEAD8" font-size="20" font-weight="700" letter-spacing="3">HELIOS LOOP · ARCHITECTURE</text>
   <text x="28" y="62" fill="#A6B0A8" font-size="12">One FastAPI process (uvicorn --workers 1) · SQLite WAL · Twilio ConversationRelay · two crisis scenarios</text>
 
@@ -71,7 +71,7 @@
     <text x="640" y="450" fill="#6BF178" font-weight="700">db.py</text>
     <text x="640" y="468" fill="#A6B0A8">SQLite WAL:</text>
     <text x="640" y="484" fill="#A6B0A8">sessions, transcript,</text>
-    <text x="640" y="500" fill="#A6B0A8">events, callers</text>
+    <text x="640" y="500" fill="#A6B0A8">events, wire, callers</text>
     <rect x="778" y="430" width="140" height="78" fill="#0B120E" stroke="#3E8A4C"/>
     <text x="788" y="450" fill="#6BF178" font-weight="700">debrief.py</text>
     <text x="788" y="468" fill="#EFEAD8">Post-Incident</text>
@@ -112,11 +112,12 @@
     <text x="937" y="461" fill="#A6B0A8" font-size="10">REST</text>
     <text x="941" y="532" fill="#A6B0A8" font-size="10">WS</text>
 
-    <rect x="28" y="590" width="1084" height="118" fill="#0B120E" stroke="#3E8A4C"/>
+    <rect x="28" y="590" width="1084" height="136" fill="#0B120E" stroke="#3E8A4C"/>
     <text x="42" y="614" fill="#6BF178" font-weight="700" letter-spacing="1">TURN FLOW</text>
     <text x="42" y="634" fill="#A6B0A8">prompt → advance physics → parse loop switch → intent → action on spacecraft (authoritative) → dialogue engine voices the result → text tokens</text>
     <text x="42" y="652" fill="#A6B0A8">interrupt → cancel in-flight turn → slice utteranceUntilInterrupt → persist rollback → broadcast → next reply opens "Copy, FLIGHT."</text>
     <text x="42" y="670" fill="#A6B0A8">Scenario 02: interrupt + voice order = cut-in → isolate Manifold C by voice → V37 N41 → the ticker closes the mission once roll is below 0.5°/s</text>
     <text x="42" y="688" fill="#A6B0A8">debrief: GET /api/sessions/{id}/debrief → events since last reset + spacecraft + wire counters → NOMINAL RECOVERY / MARGINAL / ABORT</text>
+    <text x="42" y="706" fill="#A6B0A8">audit: GET /api/sessions/{id}/audit → recorded wire frames + debrief → server-side redaction (audit.py) → heliosloop.audit/v1 download</text>
   </g>
 </svg>

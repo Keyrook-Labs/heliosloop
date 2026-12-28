@@ -1,16 +1,19 @@
 """Capture the 1280x800 console screenshots with headless Chrome over CDP.
 
-Three shots: the Scenario 01 crisis (barge-in plus procedure cross-link), the
-``?demo=1`` rescue end state, and the Flight Director debrief filed after the
-``?demo=2`` Scenario 02 rescue. The run fails on any console error, failed
-request, HTTP status >= 400, clipped layout or an unexpected mission outcome.
+Four shots: the Scenario 01 crisis (barge-in plus procedure cross-link), the
+Scenario 02 crisis (argument cut off, Manifold C closed, GNC reading back
+V37 N41), the ``?demo=1`` rescue end state, and the Flight Director debrief
+filed after the ``?demo=2`` Scenario 02 rescue. The run fails on any console
+error, failed request, HTTP status >= 400, clipped layout or an unexpected
+mission outcome. The Scenario 02 crisis holds its order until the roll has
+built to 7.2 deg/s, so the run takes a few minutes.
 
     .venv/bin/python scripts/capture_screenshots.py [out_dir]
 
 Requires ``web/dist`` (run ``npm run build`` in web/) and Google Chrome.
 By default it starts its own server on a free port with a throwaway database.
 
-    HELIOS_SHOT_URL      drive an already running server instead
+    HELIOS_SHOT_URL      drive an already running server instead (needs HELIOS_TIME_SCALE=1)
     HELIOS_SHOT_PROFILE  Chrome --user-data-dir (removed afterwards either way)
 """
 from __future__ import annotations
@@ -122,6 +125,18 @@ class CDP:
         print(f"wrote {path}")
 
 
+# What has been heard so far of the line now being spoken on the loop.
+HEARD_JS = """
+(() => {
+  let heard = '';
+  for (const node of document.querySelector('.strip-row.speaking .strip-text')?.childNodes ?? []) {
+    if (node.classList?.contains('unspoken')) break;
+    heard += node.textContent;
+  }
+  return heard;
+})()
+"""
+
 # One-line readouts that end in an ellipsis when their text is too long.
 TRUNCATED_JS = """
 (() => [...document.querySelectorAll('.status-text, .panel-label-right, .loopkey-name, .dsky-msg, .cue, .debrief-note')]
@@ -177,6 +192,37 @@ async def fly_demo(cdp: CDP, base: str, which: int, expected: str) -> None:
         raise RuntimeError(f"?demo={which} ended with outcome {outcome!r}")
 
 
+async def hear(cdp: CDP, phrase: str, chars: int = 0) -> None:
+    """Wait until the line containing ``phrase`` is being spoken and ``chars`` of it are out."""
+    await cdp.wait_for(f"(h => h.includes({json.dumps(phrase)}) && h.length >= {chars})({HEARD_JS})", timeout=40)
+
+
+async def order(cdp: CDP, line: str) -> None:
+    """Say ``line`` on the loop and wait for the whole reply, hardware cues included."""
+    await cdp.js(f"window.heliosLoop.say({json.dumps(line)})")
+    await asyncio.sleep(0.6)
+    await cdp.wait_for("!window.heliosLoop.busy()")
+
+
+async def fly_rcs_crisis(cdp: CDP, base: str) -> None:
+    """Fly Scenario 02 by hand to the moment GNC reads back V37 N41, then cross-link step 03."""
+    await cdp.open(f"{base}/?scenario=2")
+    await cdp.js("window.heliosLoop.open(2)")
+    await asyncio.sleep(1.2)
+    await cdp.js("window.heliosLoop.setPace(30)")
+    await hear(cdp, "FIDO disagrees", 70)
+    await cdp.js("window.heliosLoop.cutIn()")
+    # The stuck jet adds 0.05 deg/s every second: about 84 s of mission time to reach 7.2.
+    await cdp.wait_for("window.heliosLoop.state().view.craft.roll_rate >= 7.13", timeout=150)
+    await order(cdp, "CAPCOM, FLIGHT. Isolate Manifold C.")
+    await order(cdp, "FIDO, FLIGHT. Confirm your rates.")
+    await cdp.js("window.heliosLoop.setPace(10)")  # slow enough to shoot mid-readback
+    await cdp.js("window.heliosLoop.say('GNC, FLIGHT. What do I do?')")
+    await hear(cdp, "then pound")
+    await cdp.js("""document.querySelector('[data-step="03"]').click()""")
+    await asyncio.sleep(0.25)
+
+
 async def drive(base: str, cdp_port: int, out: Path) -> None:
     targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json").read())
     page = next(t for t in targets if t["type"] == "page")
@@ -203,12 +249,17 @@ async def drive(base: str, cdp_port: int, out: Path) -> None:
         await check_layout(cdp, "crisis")
         await cdp.shot(out / "screenshot-crisis.png")
 
-        # 2. Scenario 01 rescue.
+        # 2. Scenario 02 crisis: roll held on the FDAI, DSKY prompting for V37 N41.
+        await fly_rcs_crisis(cdp, base)
+        await check_layout(cdp, "rcs crisis")
+        await cdp.shot(out / "screenshot-scenario2.png")
+
+        # 3. Scenario 01 rescue.
         await fly_demo(cdp, base, 1, "splashdown")
         await check_layout(cdp, "rescue")
         await cdp.shot(out / "screenshot-console.png")
 
-        # 3. Scenario 02 rescue, then file its debrief from the recovery banner.
+        # 4. Scenario 02 rescue, then file its debrief from the recovery banner.
         await fly_demo(cdp, base, 2, "recovered")
         await check_layout(cdp, "rcs recovered")
         await cdp.js("document.querySelector('.crt-outcome-file').click()")

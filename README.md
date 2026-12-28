@@ -6,9 +6,15 @@
 
 ![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL](docs/screenshot-console.png)
 
-![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held at 7.18°/s on the FDAI, GNC reading back V37 N41 and the DSKY prompting for it](docs/screenshot-scenario2.png)
+![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held near 7.2°/s on the FDAI, GNC reading back V37 N41 and the DSKY prompting for it](docs/screenshot-scenario2.png)
 
 ![Flight Director debrief for a Scenario 02 rescue: recovery grade, initial and final telemetry margins, checklist with V37 N41, chronological audit and ConversationRelay wire counts, with Print A4 and Copy Mission Log](docs/screenshot-debrief.png)
+
+## New in v1.5
+
+- **Export Wire Log (.json).** A button in the Protocol Inspector downloads one session's audit as `heliosloop.audit/v1` JSON: every recorded ConversationRelay frame (`setup`, `prompt`, `interrupt`, `language en-US ↔ fr-FR`, `dtmf`, `end`) with counts, the `V21 N02` / `V37 N41` DSKY command audit, initial vs final telemetry margins, procedure step times and the flight director verdict. The inspector confirms the file name and frame count in line.
+- **Redacted on the server.** Phone numbers keep their last four digits (`•••• 1234`). `accountSid`, Twilio SIDs and tokens, LLM keys and the server's configured secrets are masked before the file leaves. With `CONSOLE_API_KEY` set, every export needs the key.
+- **Version 1.5.0** on the server and the web package. `scripts/capture_screenshots.py` now reproduces all four screenshots, including the Scenario 02 crisis.
 
 ## New in v1.3
 
@@ -85,7 +91,7 @@ All settings come from environment variables; see [.env.example](.env.example). 
 | `LLM_PROVIDER` | `mock` | `mock` (offline, deterministic), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`) |
 | `TTS_VOICE_GNC` | `en-US-Neural2-J` | Scenario 02's loop 1 voice |
 | `TWILIO_VALIDATE_SIGNATURE` | `true` | HMAC-SHA1 check on `/twiml/*` and the `/ws/relay` handshake |
-| `CONSOLE_API_KEY` | empty | Gates `/ws/console/live`, real-call session APIs and `/api/call/outbound` (header `X-Console-Api-Key` or WS subprotocol `auth.<key>`) |
+| `CONSOLE_API_KEY` | empty | Gates `/ws/console/live`, real-call session APIs, `/api/call/outbound`, and the audit export for every session, simulator ones included (header `X-Console-Api-Key` or WS subprotocol `auth.<key>`) |
 | `HELIOS_TIME_SCALE` | `1` | Mission seconds per wall second |
 
 Gameplay never depends on the LLM. Intents and spacecraft state are decided by deterministic code (`server/crew.py`, `server/spacecraft.py`, `server/rcs.py`). The LLM only words the reply, and if it fails before the first token the mock line is spoken instead.
@@ -104,24 +110,27 @@ Gameplay never depends on the LLM. Intents and spacecraft state are decided by d
 | `POST` | `/api/call/outbound` | `{ "to": "+1…" }`, E.164 validated, key-gated, rate-limited |
 | `GET` | `/api/sessions/{id}` | Live or persisted session |
 | `GET` | `/api/sessions/{id}/debrief` | Flight director debrief record; key-gated for real calls like the session itself |
+| `GET` | `/api/sessions/{id}/audit` | Redacted `heliosloop.audit/v1` download. Whenever `CONSOLE_API_KEY` is set it is required: 401 without it, 403 if wrong |
 | `POST` | `/api/sessions/{id}/reset` | Restart the crisis at MET 104:12:08 |
 
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                   # 96 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 104 Vitest tests
-.venv/bin/python scripts/capture_screenshots.py      # 1280×800 crisis, ?demo=1 rescue and ?demo=2 debrief screenshots (headless Chrome, --mute-audio --hide-scrollbars)
+.venv/bin/pytest -q                                   # 142 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 118 Vitest tests
+.venv/bin/python scripts/capture_screenshots.py      # all four 1280×800 screenshots (headless Chrome, --mute-audio --hide-scrollbars; a few minutes)
 ```
 
 Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against the Twilio SDK), physics determinism and every failure mode, all three DSKY codes, `OPR ERR`, the out-of-order `3742` guard, interrupt rollback and persistence, the French switch, returning-caller memory, reconnects, token rate limits, outbound gating, LLM fallback, Quindar tone frequency, and a full rescue over both the session API and real WebSockets. Frontend tests cover DTMF frequencies, the DSKY parser, the remote-call scope driver, spoken-prefix slicing, the simulator's barge-in frames, muted-by-default OS speech, the Quindar 2525/2475 Hz constants and foley gesture/mute gating, the order of the demo rescue walkthrough, and CSS rules (no `border-left` stripes, no blurred shadows, no purple, the full palette, CRT scanline and keycap depth rules, page locked against scrolling). They also cover the procedure-to-CRT and interlock mappings, transcript tracing (including codes lost to a barge-in, and a check that the readback patterns match `server/crew.py`), the DSKY keying guide, telemetry aggregation and the signature readout.
 
 v1.3 adds coverage for Scenario 02 (roll and propellant physics, both redlines, every `V37 N41` interlock, the voice intents including negations and questions, the cut-in rule, recovery over real WebSockets with the live ticker), scenario selection through TwiML, sessions, reset and reconnect, and the debrief (grading, margins, the chronological audit, wire counts, key gating, teletype layout, A4 print rules, clipboard fallback). The screenshot script fails on any console error, HTTP error or clipped element.
 
+v1.5 adds coverage for the audit export: phone, SID and key redaction (including a number split across streamed tokens and cut by a barge-in), mission text that must not be mistaken for a number, both scenarios end to end through the endpoint, reset scoping, 401/403 key enforcement, the download header, server/web version parity, and the client's download, error messages and inspector button.
+
 ## Layout
 
 ```
-server/   app.py relay.py crew.py spacecraft.py rcs.py scenarios.py debrief.py llm.py db.py twilio_io.py audio_gen.py config.py
+server/   app.py relay.py crew.py spacecraft.py rcs.py scenarios.py debrief.py audit.py llm.py db.py twilio_io.py audio_gen.py config.py
 web/      React 19 + TypeScript + Vite console
 tests/    pytest suite
 scripts/  capture_screenshots.py (headless Chrome over CDP)

@@ -483,7 +483,7 @@ async def test_returning_caller_gets_debrief_memory(ctx):
     rec = ctx.store.get_caller("+15551230000")
     assert rec["last_outcome"] == "los" and "Loss of signal" in rec["debrief"]
     s.stop()
-    s2, wire2 = await open_session(ctx, sid="CA-second", caller="+15551230000", transport="sim")
+    s2, wire2 = await open_session(ctx, sid="SIM-second", caller="+15551230000", transport="sim")
     text = wire2.texts()
     assert "Welcome back, FLIGHT. Shift 2" in text
     assert "Same signature as your last shift" in text

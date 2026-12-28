@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import WebSocket
 
 from . import crew
+from .audit import SPEECH_FRAMES, configured_secrets, redact
 from .config import Settings
 from .crew import LOOPS, Segment, TurnPlan, loops_for
 from .db import Store
@@ -99,6 +100,7 @@ class FlightLoopSession:
         self.learned: set[str] = set()
         self.dsky = fresh_dsky(1)
         self.wire_stats = fresh_wire_stats()
+        self._sensitive = configured_secrets(ctx.settings)
         self.cut_pending = False  # an interrupt landed; a voice prompt turns it into a cut-in
         self._prompt_at: float | None = None
         self.history: list[dict[str, Any]] = []
@@ -141,9 +143,16 @@ class FlightLoopSession:
         """Audit trail for the debrief, stamped with mission elapsed time."""
         self.ctx.store.add_event(self.session_id, type_, {"met": format_met(self.craft.met), **payload})
 
+    def _record_wire(self, direction: str, frame: dict[str, Any]) -> None:
+        """Keep the frame for the audit export (``server/audit.py`` says what is redacted when)."""
+        if frame.get("type") not in SPEECH_FRAMES:
+            frame = redact(frame, self._sensitive)
+        self.ctx.store.add_wire(self.session_id, format_met(self.craft.met), direction, frame)
+
     async def _wire(self, direction: str, frame: dict[str, Any]) -> None:
         if self.session_id:
             self._count_wire(direction, frame)
+            self._record_wire(direction, frame)
             await self.ctx.hub.broadcast(self.session_id, {"type": "wire", "dir": direction, "frame": frame, "ts": time.time()})
 
     async def broadcast(self, frame: dict[str, Any]) -> None:
@@ -196,6 +205,9 @@ class FlightLoopSession:
     async def on_setup(self, msg: dict[str, Any]) -> None:
         params = msg.get("customParameters") or {}
         sid = msg.get("callSid") or msg.get("sessionId") or f"SIM-{uuid.uuid4().hex[:12]}"
+        if self.transport == "sim" and not str(sid).startswith("SIM-"):
+            log.warning("rejected non-SIM session id on /ws/sim: %r", sid)
+            return
         self.session_id = sid
         frm = msg.get("from", "") or ""
         self.caller_id = params.get("callerId") or frm or "anonymous"
@@ -751,7 +763,7 @@ class FlightLoopSession:
             self._ticker = None
         self._start_ticker()
         self.ctx.store.add_transcript(self.session_id, self.craft.to_dict()["met_str"], "LOOP", 0, "en-US", "system", "MISSION RESET · SIM RESTART FROM MET 104:12:08")
-        self.ctx.store.add_event(self.session_id, "reset", {})
+        self.ctx.store.add_event(self.session_id, "reset", {"wire_id": self.ctx.store.last_wire_id(self.session_id)})
         self.persist()
         await self.send_snapshot()
 

@@ -1,3 +1,4 @@
+import type { AuditStatus } from "../lib/auditExport";
 import { formatMs, type HmacBadge, type RelayTelemetry } from "../lib/telemetry";
 import type { WireRecord } from "../lib/types";
 
@@ -9,6 +10,9 @@ interface Props {
   onClose: () => void;
   onDemo?: () => void;
   demoRunning?: boolean;
+  /** Absent until there is a session to export. */
+  onExport?: () => void;
+  exportStatus?: AuditStatus | null;
 }
 
 function summarize(f: WireRecord["frame"]): string {
@@ -54,7 +58,7 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
 }
 
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false }: Props) {
+export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null }: Props) {
   if (!open) return null;
   const rows = wire.slice(-120).reverse();
   return (
@@ -74,7 +78,22 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
       </header>
       <TelemetryStrip t={telemetry} hmac={hmac} />
       <div className="inspector-legend mono">
-        <span className="dir-in">▼ IN</span> Twilio → server · <span className="dir-out">▲ OUT</span> server → Twilio
+        <span>
+          <span className="dir-in">▼ IN</span> Twilio → server · <span className="dir-out">▲ OUT</span> server → Twilio
+        </span>
+        <button
+          type="button"
+          className="btn btn-flat btn-export"
+          onClick={onExport}
+          disabled={!onExport || exportStatus?.tone === "busy"}
+          title={onExport ? "Download this session's wire log and mission audit, redacted by the server" : "Open the flight loop to record a wire log"}
+        >
+          Export Wire Log (.json)
+        </button>
+      </div>
+      {/* Always mounted so screen readers hear the confirmation arrive. */}
+      <div className={`inspector-export mono ${exportStatus ? `tone-${exportStatus.tone}` : ""}`} role="status">
+        {exportStatus?.text}
       </div>
       <div className="inspector-body mono">
         {rows.length === 0 && <div className="inspector-empty">No frames yet.</div>}

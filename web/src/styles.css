@@ -1895,10 +1895,50 @@ input:focus-visible {
 }
 
 .inspector-legend {
-  padding: 5px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 10px;
   border-bottom: 1px solid #1d231f;
   color: var(--alu-dim);
   font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.btn-export {
+  flex: none;
+  color: var(--phosphor);
+  font-family: var(--sans);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+
+.btn-export:disabled {
+  color: var(--alu-dim);
+  cursor: default;
+}
+
+.inspector-export {
+  padding: 4px 10px;
+  border-bottom: 1px solid #1d231f;
+  background: var(--glass);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+.inspector-export:empty {
+  padding: 0;
+  border-bottom: 0;
+}
+.inspector-export.tone-ok {
+  color: var(--phosphor);
+}
+.inspector-export.tone-busy {
+  color: var(--amber);
+}
+.inspector-export.tone-error {
+  color: var(--vermilion);
 }
 
 .inspector-body {

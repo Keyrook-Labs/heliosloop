@@ -11,6 +11,12 @@
 
 ![Flight Director debrief](screenshot-debrief.png)
 
+## New in v1.5
+
+- **Exportable, redacted mission wire log:** **Export Wire Log (.json)** in the Protocol Inspector downloads a `heliosloop.audit/v1` record of the call: ConversationRelay frames (`setup`, `prompt`, `interrupt`, `language en-US ↔ fr-FR`, `dtmf`, `end`), the `V21 N02` / `V37 N41` DSKY audit, initial vs final margins, procedure step times and the flight director verdict.
+- **Server-side redaction:** phone numbers keep four digits (`•••• 1234`); `accountSid`, Twilio and LLM keys and configured secrets are masked before the file is sent, and the console key is enforced when set.
+- **Version 1.5.0** on server and web, with all four screenshots reproducible from one script.
+
 ## New in v1.3
 
 - **Scenario 02 · RCS Quad-C stuck thruster:** a second crisis with a different kind of pressure: two controllers disagree and you have to take the loop.
@@ -55,7 +61,7 @@ The console ties the voice loop to the hardware. Click a procedure step or a TEI
 
 ## What we're proud of
 
-- 96 pytest + 104 Vitest tests, including full rescues of both scenarios over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
+- 142 pytest + 118 Vitest tests, including full rescues of both scenarios over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
 - The layout fits 1280×800 with no page scrollbars.
 - It plays well with no API keys at all.
 

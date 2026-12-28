@@ -14,10 +14,11 @@ One uvicorn worker (`--workers 1`). Live call sessions, the 1 Hz telemetry ticke
 | `server/rcs.py` | Scenario 02 on the same integrator: roll rate, RCS propellant, Quad C and A/B/D helium. Stuck jet, manifold isolation, `V37 N41` interlocks, auxiliary-bank damping, roll and propellant redlines. |
 | `server/scenarios.py` | Scenario catalogue and the factory that builds or restores the right spacecraft. |
 | `server/debrief.py` | Pure builder of the flight director debrief: grade, initial vs final margins, checklist, chronological audit, DTMF keystrokes and wire counters. |
+| `server/audit.py` | Server-side redaction and the pure builder of the `heliosloop.audit/v1` export: recorded wire frames plus the debrief record. |
 | `server/crew.py` | Loop roster, loop-switch parser (`"EECOM, FLIGHT, give me Bus B"` → loop 1 + remainder), French detection, per-loop intent classifier, scripted mock dialogue, `spoken_prefix()` for interrupts, learned-code detection. |
 | `server/relay.py` | `FlightLoopSession`: the ConversationRelay protocol state machine. It is transport-agnostic; `/ws/relay` (Twilio) and `/ws/sim` (browser) both use it. Also `ConsoleHub` for `/ws/console/*`. |
 | `server/llm.py` | `DialogueEngine`: `mock`, Anthropic Messages streaming, OpenAI Chat Completions streaming, all over `httpx`. Prompts carry live telemetry and the resolved action, and forbid invented codes. |
-| `server/db.py` | SQLite store: `sessions`, `transcript` (with `rolled_back_tail`), `events` (interrupt, voice_cut, dtmf, dsky, action, outcome, reset; everything but reset stamped with MET), `callers` (returning-caller memory). |
+| `server/db.py` | SQLite store: `sessions`, `transcript` (with `rolled_back_tail`), `events` (interrupt, voice_cut, dtmf, dsky, action, outcome, reset; everything but reset stamped with MET), `wire` (every ConversationRelay frame with its MET), `callers` (returning-caller memory). |
 | `server/twilio_io.py` | Signature algorithm (verified against `twilio.request_validator`), TwiML builder with XML-escaped attributes, Voice SDK token minting, sliding-window rate limiter. |
 | `server/audio_gen.py` | Standard-library WAV synthesis of the five hardware cues (16 kHz mono PCM, seeded noise). |
 
@@ -53,6 +54,26 @@ Scenario 02 puts GNC on loop 1. Its opening is three lines from two officers (GN
 
 `GET /api/sessions/{id}/debrief` assembles the record from the spacecraft, the MET-stamped `events` rows since the last reset and the session's frame counters. Real-call sessions need the console key. The console renders it as a sheet that prints on A4 and copies as 72-column teletype text.
 
+## Wire log and audit export
+
+`relay.py` writes each frame it counts to the `wire` table. `GET /api/sessions/{id}/audit` returns `heliosloop.audit/v1` as an attachment named `heliosloop-audit-scenario0N-<session>.json`, for a live or a stored session.
+
+| Section | Content |
+|---|---|
+| `session`, `mission` | Session id, transport, masked caller, scenario, MET |
+| `verdict`, `margins`, `procedure_steps` | Debrief grade and summary, initial vs final telemetry, step completion times |
+| `dsky`, `barge_ins`, `timeline` | VERB/NOUN commands and keystrokes, interrupts, the MET-stamped audit lines |
+| `wire` | Counts by type and direction, `language` switches, and the frames in order |
+
+It covers the same attempt as the debrief (since the last mission reset) and always includes the call's `setup` frame. The `end` frame appears once the closing line has had time to play.
+
+Redaction happens in `server/audit.py`, in two places:
+
+- **Before writing:** frames that carry no speech (`setup`, `config`, `error` and so on) are redacted before they reach SQLite, so the wire table adds no copy of `accountSid` or the callee number.
+- **On export:** the whole document is redacted again. A streamed reply is matched as one string, so a number split across `text` tokens, or cut off by a barge-in, is still masked. Speech frames are stored as sent, like the transcript.
+
+Phone numbers keep their last four digits. `accountSid` and caller identity fields are masked by key name; Twilio SIDs, auth tokens, JWTs, LLM keys and URL credentials by shape; configured secrets (six characters or longer) by value. Redaction of speech is pattern-based: a number spoken as words, or a name, is not detected, so treat an export as call content.
+
 ## Bilingual CAPCOM
 
 | Trigger | Frames |
@@ -65,7 +86,12 @@ Scenario 02 puts GNC on loop 1. Its opening is three lines from two officers (GN
 ## Security
 
 - `/twiml/*` and the `/ws/relay` handshake validate `X-Twilio-Signature` (HMAC-SHA1 over the public URL plus sorted form params; with and without default port). With validation on and no auth token configured, every request is rejected.
-- `/ws/sim` is unauthenticated by design. It only creates `SIM-` sessions with random 48-bit IDs and cannot touch real calls.
+- `/ws/sim` is unauthenticated by design for browser demos and strictly requires `SIM-` session IDs (any non-`SIM-` `callSid`/`sessionId` is rejected with WebSocket close code `1008`), so a simulator client cannot claim or hijack a real Twilio `CallSid`.
 - With `CONSOLE_API_KEY` set, the live feed, real-call session endpoints and outbound dialing require it. Outbound dialing is disabled entirely without a key. Keys are compared with `hmac.compare_digest`.
+- The audit export is stricter than the session views: with a key set it is required for every session, `SIM-` included (401 without it, 403 if wrong). It is sent with `Cache-Control: no-store`, and the file name is sanitized because a simulator client chooses its own session id.
 - Token and outbound endpoints are rate-limited per client IP (`fly-client-ip` / `x-forwarded-for` aware). Outbound numbers must match E.164.
 - Caller-supplied values go into TwiML only through `xml.sax.saxutils.quoteattr`. All SQL is parameterized. The container runs as a non-root user.
+
+## Tests
+
+v1.5 has 142 pytest and 118 Vitest tests. The audit export is covered by `tests/test_audit.py` (redaction, both scenarios through the endpoint, key enforcement, `/ws/sim` `SIM-` prefix isolation, version parity) and `web/src/auditExport.test.ts` (download, error messages, the inspector button).

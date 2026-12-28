@@ -7,6 +7,7 @@ import { MissionSelector } from "./components/MissionSelector";
 import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { TelemetryCRT } from "./components/TelemetryCRT";
+import { exportWireLog, type AuditStatus } from "./lib/auditExport";
 import { crossLink, linkReadout, transcriptMarks, type Focus } from "./lib/crosslink";
 import { blankDebrief, copyText, fetchDebrief, teletype, type Debrief } from "./lib/debrief";
 import { demoScenario, demoSteps, runDemo } from "./lib/demo";
@@ -77,6 +78,7 @@ export default function App() {
   const [record, setRecord] = useState<Debrief | null>(null);
   const [debriefError, setDebriefError] = useState("");
   const [debriefNote, setDebriefNote] = useState("");
+  const [audit, setAudit] = useState<(AuditStatus & { session: string }) | null>(null);
   const scenarioRef = useRef<ScenarioId>(scenario);
   const debriefRef = useRef(false);
   const speechRef = useRef<SpeechState | null>(null);
@@ -399,6 +401,15 @@ export default function App() {
     const ok = await copyText(text);
     setDebriefNote(ok ? `COPIED ${text.split("\n").length} LINES` : "CLIPBOARD BLOCKED · USE PRINT");
   }, [record]);
+
+  // The status is tagged with its session, so a new loop never shows the last one's confirmation.
+  const exportAudit = useCallback(async () => {
+    const session = csRef.current.view?.session.id;
+    if (!session) return;
+    setAudit({ session, tone: "busy", text: "EXPORTING WIRE LOG…" });
+    const status = await exportWireLog(session, consoleKey);
+    setAudit({ session, ...status });
+  }, [consoleKey]);
 
   // Physical keyboard drives the DSKY keypad when not typing.
   useEffect(() => {
@@ -767,6 +778,8 @@ export default function App() {
             onClose={() => setInspector(false)}
             onDemo={() => void runRescueDemo()}
             demoRunning={demoRunning}
+            onExport={sessionId ? () => void exportAudit() : undefined}
+            exportStatus={audit?.session === sessionId ? audit : null}
           />
         </div>
       </main>
