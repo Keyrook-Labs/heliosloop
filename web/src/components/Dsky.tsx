@@ -1,5 +1,5 @@
 import { KEYPAD } from "../lib/dtmf";
-import { parseDskyBuffer } from "../lib/dsky";
+import { parseDskyBuffer, type DskyGuide } from "../lib/dsky";
 import type { Craft, DskyState } from "../lib/types";
 import { SevenSeg } from "./SevenSeg";
 
@@ -11,6 +11,8 @@ interface Props {
   /** Key currently held down (keyboard or demo), so it renders depressed. */
   pressed?: string;
   onKey: (k: string) => void;
+  /** Cross-linked procedure step that is READY: ghost its VERB/NOUN and mark the next key. */
+  guide?: DskyGuide | null;
 }
 
 function reg(value: number): string {
@@ -20,11 +22,11 @@ function reg(value: number): string {
 
 const KEY_SUB: Record<string, string> = { "#": "PRO", "*": "CLR", "0": "", "4": "AGC" };
 
-export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey }: Props) {
+export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey, guide = null }: Props) {
   const buffer = dsky?.buffer ?? "";
   const last = dsky?.last ?? null;
   let { verb, noun } = parseDskyBuffer(buffer);
-  if (!buffer && last && /^\d{4}$/.test(last.code)) {
+  if (!guide && !buffer && last && /^\d{4}$/.test(last.code)) {
     verb = last.code.slice(0, 2);
     noun = last.code.slice(2, 4);
   }
@@ -36,6 +38,8 @@ export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey }: Props)
     { k: "MASTER ALARM", on: craft.master_alarm, tone: "red" },
   ];
   const keying = buffer.length > 0;
+  const guided = guide ? "guided" : "";
+  const ghost = guide && guide.next !== "*" ? guide : null; // a wrong digit has no target to preview
   return (
     <div className="dsky">
       <div className="dsky-lamps" aria-label="DSKY annunciators">
@@ -59,13 +63,13 @@ export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey }: Props)
             </div>
           </div>
           <div className="el-row">
-            <div className={`el-cell ${keying && buffer.length < 2 ? "keying" : ""}`}>
+            <div className={`el-cell ${keying && buffer.length < 2 ? "keying" : ""} ${guided}`}>
               <span className="el-label">VERB</span>
-              <SevenSeg value={verb} size={26} label={`verb ${verb}`} />
+              <SevenSeg value={verb} ghost={ghost?.verb} size={26} label={guide ? `verb ${verb}, target ${guide.verb}` : `verb ${verb}`} />
             </div>
-            <div className={`el-cell ${keying && buffer.length >= 2 ? "keying" : ""}`}>
+            <div className={`el-cell ${keying && buffer.length >= 2 ? "keying" : ""} ${guided}`}>
               <span className="el-label">NOUN</span>
-              <SevenSeg value={noun} size={26} label={`noun ${noun}`} />
+              <SevenSeg value={noun} ghost={ghost?.noun} size={26} label={guide ? `noun ${noun}, target ${guide.noun}` : `noun ${noun}`} />
             </div>
           </div>
           <div className="el-rule" />
@@ -85,7 +89,7 @@ export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey }: Props)
             <button
               key={k}
               type="button"
-              className={`key ${k === "#" ? "key-pro" : ""} ${k === "*" ? "key-clr" : ""} ${pressed === k ? "is-pressed" : ""}`}
+              className={`key ${k === "#" ? "key-pro" : ""} ${k === "*" ? "key-clr" : ""} ${pressed === k ? "is-pressed" : ""} ${guide?.next === k ? "cue-next" : ""}`}
               onPointerDown={(e) => {
                 e.preventDefault();
                 onKey(k);
@@ -93,13 +97,15 @@ export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey }: Props)
               aria-label={k === "#" ? "PRO (pound)" : k === "*" ? "CLR (star)" : `key ${k}`}
             >
               <span className="key-main">{k}</span>
-              <span className="key-sub">{KEY_SUB[k] ?? ""}</span>
+              <span className="key-sub">{KEY_SUB[k] || (guide?.next === k ? "NEXT" : "")}</span>
             </button>
           ))}
         </div>
       </div>
       <div className="dsky-msg mono">
-        {last ? (
+        {guide && !oprErr ? (
+          <span className="msg-cue">◆ {guide.hint}</span>
+        ) : last ? (
           <span className={last.ok ? "msg-ok" : "msg-err"}>
             {last.code ? `V${last.code.slice(0, 2)} N${last.code.slice(2, 4)} · ` : ""}
             {last.message}

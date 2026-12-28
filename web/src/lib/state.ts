@@ -1,3 +1,4 @@
+import { emptyTelemetry, stepTelemetry, type RelayTelemetry } from "./telemetry";
 import type { Entry, View, WireRecord } from "./types";
 
 export interface ConsoleState {
@@ -6,9 +7,10 @@ export interface ConsoleState {
   wire: WireRecord[];
   outcome: { outcome: string; label: string; debrief: string } | null;
   wireCount: number;
+  telemetry: RelayTelemetry;
 }
 
-export const initialConsole: ConsoleState = { view: null, entries: [], wire: [], outcome: null, wireCount: 0 };
+export const initialConsole: ConsoleState = { view: null, entries: [], wire: [], outcome: null, wireCount: 0, telemetry: emptyTelemetry };
 
 const WIRE_KEEP = 240;
 
@@ -22,9 +24,14 @@ function upsert(entries: Entry[], e: Entry): Entry[] {
 
 /** Pure reducer for /ws/console frames. */
 export function reduceConsole(state: ConsoleState, msg: Record<string, unknown>): ConsoleState {
+  if (msg.type === "reset_local") return initialConsole;
+  const next = reduceFrame(state, msg);
+  const telemetry = stepTelemetry(state.telemetry, msg);
+  return telemetry === state.telemetry ? next : { ...next, telemetry };
+}
+
+function reduceFrame(state: ConsoleState, msg: Record<string, unknown>): ConsoleState {
   switch (msg.type) {
-    case "reset_local":
-      return initialConsole;
     case "snapshot": {
       const { transcript, ...view } = msg as unknown as View & { transcript: Entry[] };
       const v = view as unknown as View;

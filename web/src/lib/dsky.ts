@@ -38,6 +38,30 @@ export function isValidCode(code: string): boolean {
   return code in VALID_CODES;
 }
 
+export interface DskyGuide {
+  verb: string;
+  noun: string;
+  /** Keypad key to press next, "" when no loop is open. */
+  next: string;
+  hint: string;
+}
+
+/**
+ * Walks the operator through keying `code`. Digits 1–4 switch comm loops until the AGC
+ * keypad is armed, so off Loop 4 the first key is always 4.
+ */
+export function dskyGuide(code: string, buffer: string, loop: number, live = true): DskyGuide {
+  const verb = code.slice(0, 2);
+  const noun = code.slice(2, 4);
+  const vn = `V${verb} N${noun}`;
+  const guide = (next: string, hint: string): DskyGuide => ({ verb, noun, next, hint });
+  if (!live) return guide("", `${vn} · OPEN A LOOP OR DIAL IN TO KEY IT`);
+  if (loop !== 4) return guide("4", `${vn} · KEY 4 TO ARM AGC, THEN ${code} PRO`);
+  if (buffer === code) return guide("#", `${vn} KEYED · PRESS # (PRO)`);
+  if (code.startsWith(buffer)) return guide(code[buffer.length], `${vn} · NEXT KEY ${code[buffer.length]}`);
+  return guide("*", `${vn} · WRONG DIGIT · * CLEARS`);
+}
+
 /** Seven-segment map, segments a..g (a = top, clockwise, g = middle). */
 const SEGMENTS: Record<string, string> = {
   "0": "abcdef",

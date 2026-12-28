@@ -33,10 +33,12 @@ interface Props {
   size?: number; // rendered digit height in px
   className?: string;
   label?: string;
+  /** Target digits drawn dim amber wherever `value` is still blank ("_"). */
+  ghost?: string;
 }
 
 /** Electroluminescent 7-segment readout. Unlit segments stay faintly visible, like real EL panels. */
-export function SevenSeg({ value, size = 30, className = "", label }: Props) {
+export function SevenSeg({ value, size = 30, className = "", label, ghost }: Props) {
   const chars = value.split("");
   const w = (size / 36) * 20;
   return (
@@ -50,12 +52,13 @@ export function SevenSeg({ value, size = 30, className = "", label }: Props) {
             </svg>
           );
         }
-        const lit = segmentsFor(ch);
+        const hint = ch === "_" ? ghost?.[i] : undefined;
+        const lit = segmentsFor(hint ?? ch);
         return (
           <svg key={i} width={w} height={size} viewBox="0 0 20 36" className="seg-digit">
             <g transform="skewX(-5) translate(1.6 0)">
               {Object.entries(SEG).map(([k, pts]) => (
-                <polygon key={k} points={pts} className={lit.has(k) ? "on" : "off"} />
+                <polygon key={k} points={pts} className={lit.has(k) ? (hint ? "ghost" : "on") : "off"} />
               ))}
             </g>
           </svg>

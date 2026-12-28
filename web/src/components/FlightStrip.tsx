@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type { Focus, Mark } from "../lib/crosslink";
 import type { SpeechState } from "../lib/relay";
 import type { Entry } from "../lib/types";
 
@@ -7,16 +8,44 @@ interface Props {
   speech: SpeechState | null;
   queued: string[];
   live: boolean;
+  /** Cross-link selection and the lines it traces to. */
+  focus?: Focus | null;
+  marks?: Mark[];
+  code?: string;
+}
+
+function markText({ role, cut }: Mark, code: string): string {
+  const what = role === "readback" ? `V${code.slice(0, 2)} N${code.slice(2)}` : "INTERLOCK";
+  if (cut) return `${what} NOT HEARD`;
+  return role === "readback" ? `${what} READBACK` : what;
 }
 
 /** Ivory flight-strip log of the voice loop. Rolled-back (interrupted) tails print struck through. */
-export function FlightStrip({ entries, speech, queued, live }: Props) {
+export function FlightStrip({ entries, speech, queued, live, focus = null, marks = [], code = "" }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const pinned = useRef(false);
   const tail = entries.length ? entries[entries.length - 1] : null;
+  const markId = marks.reduce((max, m) => Math.max(max, m.id), 0);
+
+  // Effect order matters: new traffic releases the pin, a trace takes it, then live follow runs.
+  useEffect(() => {
+    pinned.current = false;
+  }, [entries.length]);
+  useEffect(() => {
+    pinned.current = false;
+    const el = ref.current;
+    const row = el?.querySelector(`[data-entry="${markId}"]`);
+    if (!el || !row) return;
+    const box = el.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    // Scroll the paper only: scrollIntoView would also shift the overflow-hidden console.
+    el.scrollTop += r.top - box.top - Math.max(0, (box.height - r.height) / 2);
+    pinned.current = true;
+  }, [focus, markId]);
   useEffect(() => {
     const el = ref.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries.length, tail?.text, tail?.rolled_back_tail, speech?.revealed]);
+    if (el && !pinned.current) el.scrollTop = el.scrollHeight;
+  }, [entries.length, tail?.text, tail?.rolled_back_tail, speech?.revealed, focus]);
 
   // Locate the entry currently being spoken and any still queued (simulator only).
   let speakingId = -1;
@@ -46,8 +75,9 @@ export function FlightStrip({ entries, speech, queued, live }: Props) {
           {entries.map((e) => {
             const isSpeaking = e.id === speakingId && speech;
             const isQueued = queuedIds.has(e.id);
+            const mark = marks.find((m) => m.id === e.id);
             return (
-              <div key={e.id} className={`strip-row kind-${e.kind} ${isQueued ? "queued" : ""} ${isSpeaking ? "speaking" : ""}`}>
+              <div key={e.id} data-entry={e.id} className={`strip-row kind-${e.kind} ${isQueued ? "queued" : ""} ${isSpeaking ? "speaking" : ""} ${mark ? "xlink" : ""} ${mark?.cut ? "xlink-cut" : ""}`}>
                 <span className="strip-met mono">{e.met}</span>
                 <span className="strip-spk">{e.speaker}</span>
                 <span className={`strip-lang mono ${e.lang === "fr-FR" ? "fr" : ""}`}>{e.lang.toUpperCase()}</span>
@@ -70,6 +100,7 @@ export function FlightStrip({ entries, speech, queued, live }: Props) {
                     </>
                   )}
                   {isQueued && <span className="queued-mark mono">QUEUED</span>}
+                  {mark && <span className="xlink-mark mono">{markText(mark, code)}</span>}
                 </span>
               </div>
             );

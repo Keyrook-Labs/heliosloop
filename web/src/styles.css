@@ -1356,14 +1356,36 @@ input:focus-visible {
 }
 
 .ledger-step {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 50px;
-  gap: 8px;
-  padding-bottom: 6px;
   border-bottom: 1px solid var(--ivory-rule);
 }
 
+.ledger-hit {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 50px;
+  gap: 8px;
+  width: 100%;
+  padding: 0 0 6px;
+  background: none;
+  border: 0;
+  border-radius: 1px;
+  text-align: left;
+}
+
+.ledger-hit:hover {
+  background: rgba(122, 92, 0, 0.08);
+}
+
+.ledger-body,
+.ledger-title,
+.ledger-check,
+.ledger-src {
+  display: block;
+}
+
 .ledger-num {
+  align-self: start;
+  justify-self: start;
+  padding: 0 2px;
   font-size: 15px;
   font-weight: 700;
   color: var(--ink-soft);
@@ -1438,6 +1460,15 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  margin: 0 -4px;
+  padding: 0 3px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 1px;
+}
+
+.ilk:hover {
+  border-color: #9c9883;
 }
 
 .ilk-dot {
@@ -1482,6 +1513,193 @@ input:focus-visible {
   color: #b5352a;
 }
 
+/* ------------------------------------------------- procedure cross-link */
+/* Phosphor marks what the selected step points at on the dark hardware; ink marks it on paper. */
+.gauge,
+.loopkey,
+.crt-traj {
+  position: relative;
+}
+
+/* Lifted above the raster and bezel vignette so the frame stays high-contrast. */
+.gauge.xlink,
+.crt-traj.xlink {
+  z-index: 2;
+}
+
+.gauge.xlink {
+  border-color: var(--phosphor);
+  box-shadow: 0 0 0 1px var(--phosphor), 0 0 0 4px #050806, 0 0 0 5px var(--phosphor-mid);
+}
+
+.gauge.xlink .gauge-label {
+  padding: 0 3px;
+  background: var(--phosphor);
+  color: var(--ink);
+}
+
+.crt-traj.xlink {
+  outline: 2px solid var(--phosphor);
+  outline-offset: -3px;
+}
+
+.traj.xlink .corridor.planned {
+  stroke: var(--phosphor);
+  stroke-width: 2.4;
+  stroke-dasharray: 7 4;
+}
+
+.traj.xlink .corridor.live {
+  stroke-width: 3.6;
+}
+
+.traj.xlink .traj-label.dim {
+  fill: var(--phosphor);
+}
+
+.xlink-badge {
+  position: absolute;
+  z-index: 3;
+  padding: 0 4px;
+  background: var(--phosphor);
+  border: 1px solid #050806;
+  border-radius: 1px;
+  color: var(--ink);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.gauge .xlink-badge {
+  top: -8px;
+  right: 8px;
+}
+
+.crt-traj .xlink-badge {
+  top: 2px;
+  right: 18px;
+}
+
+.loopkey.xlink {
+  border-color: var(--phosphor);
+  outline: 1px solid var(--phosphor);
+}
+
+.loopkey .xlink-badge {
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.ledger-step.focused .ledger-hit {
+  background: #e4ddc4;
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.ledger-step.focused .ledger-num {
+  background: var(--ink);
+  color: var(--phosphor);
+}
+
+.ilk.focused,
+.ilk.focused:hover {
+  background: #e4ddc4;
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.xlink-slip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px dashed #a9a38c;
+  color: var(--ink-soft);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+}
+
+.xlink-slip.on {
+  background: #e9e3cc;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+}
+
+.xlink-slip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.xlink-slip-next {
+  font-weight: 700;
+}
+
+.xlink-clear {
+  padding: 0 4px;
+  background: none;
+  border: 1px solid #9c9883;
+  border-radius: 1px;
+  font-size: 8px;
+  line-height: 1.4;
+  letter-spacing: 0.1em;
+}
+
+.strip-row.xlink {
+  background: #f3dc97;
+  box-shadow: inset 0 1px 0 var(--amber-ink), inset 0 -1px 0 var(--amber-ink);
+}
+
+.strip-row.xlink-cut {
+  background: #eccfc0;
+  box-shadow: inset 0 1px 0 var(--vermilion), inset 0 -1px 0 var(--vermilion);
+}
+
+.xlink-mark {
+  margin-left: 6px;
+  padding: 0 4px;
+  background: var(--ink);
+  color: var(--amber);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+
+/* DSKY guide: target digits ghosted in dim amber, next key bracketed. */
+.seg-digit .ghost {
+  fill: #8a6a12;
+}
+
+.el-cell.guided .el-label {
+  background: var(--amber);
+}
+
+.el-cell.guided .seg {
+  outline: 1px dashed #8a6a12;
+  outline-offset: 2px;
+}
+
+.key.cue-next {
+  outline: 2px solid var(--amber);
+  outline-offset: -4px;
+}
+
+.key.cue-next .key-sub {
+  color: var(--amber);
+}
+
+.msg-cue {
+  color: var(--amber);
+}
+
 /* ------------------------------------------------------------- inspector */
 .inspector {
   position: absolute;
@@ -1514,6 +1732,81 @@ input:focus-visible {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bezel);
+}
+
+.tm {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 7px 4px;
+  background: var(--glass);
+  border: 1px solid #17301f;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 #050806;
+}
+
+.tm-label {
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--phosphor-mid);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.tm-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  color: var(--phosphor);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.tm-value small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--phosphor-mid);
+  font-size: 9px;
+}
+
+.tm-hmac {
+  grid-column: span 2;
+}
+
+.tm-hmac.tone-off {
+  border-color: #5a4706;
+}
+.tm-hmac.tone-off .tm-value {
+  color: var(--amber);
+}
+
+.tm-hmac.tone-warn {
+  border-color: #6b211a;
+}
+.tm-hmac.tone-warn .tm-value {
+  color: var(--vermilion);
+}
+
+.tm-hmac.tone-ok {
+  background: var(--phosphor);
+  border-color: var(--phosphor);
+}
+.tm-hmac.tone-ok .tm-label,
+.tm-hmac.tone-ok .tm-value {
+  color: var(--ink);
 }
 
 .inspector-legend {

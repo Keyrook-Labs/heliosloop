@@ -1,8 +1,11 @@
+import { formatMs, type HmacBadge, type RelayTelemetry } from "../lib/telemetry";
 import type { WireRecord } from "../lib/types";
 
 interface Props {
   open: boolean;
   wire: WireRecord[];
+  telemetry: RelayTelemetry;
+  hmac: HmacBadge;
   onClose: () => void;
   onDemo?: () => void;
   demoRunning?: boolean;
@@ -14,14 +17,50 @@ function summarize(f: WireRecord["frame"]): string {
   return JSON.stringify(copy);
 }
 
+function Readout({ name, label, value, detail, title, className = "" }: { name: string; label: string; value: string; detail?: string; title: string; className?: string }) {
+  return (
+    <div className={`tm ${className}`} data-tm={name} title={title}>
+      <span className="tm-label">{label}</span>
+      <span className="tm-value mono">
+        {value}
+        {detail && <small>{detail}</small>}
+      </span>
+    </div>
+  );
+}
+
+function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
+  return (
+    <div className="telemetry-strip" role="group" aria-label="Live ConversationRelay telemetry">
+      <Readout
+        name="ttft"
+        label="TTFT AVG / LAST"
+        value={t.ttftCount ? `${formatMs(t.ttftSum / t.ttftCount)} / ${formatMs(t.ttftLast)}` : "—"}
+        detail={t.ttftCount ? "ms" : "no voice turn"}
+        title={`Server clock, prompt frame in to first text token out. ${t.ttftCount} voice turns.`}
+      />
+      <Readout name="bargein" label="BARGE-IN ROLLBACKS" value={String(t.rollbacks)} detail={`· ${t.rolledChars} chars cut`} title="Interrupt frames that struck unheard text from the transcript." />
+      <Readout name="lang" label="LANG SWITCHES" value={String(t.langSwitches)} detail={`· ${t.lastSwitch || t.lang}`} title="Outbound language frames. The latest switch is shown." />
+      <Readout
+        name="dsky"
+        label="DSKY DTMF COMMANDS"
+        value={String(t.dskyCommands)}
+        detail={`· ${t.dtmfKeys} keys${t.dskyRejected ? ` · ${t.dskyRejected} rejected` : ""}`}
+        title="VERB/NOUN commands sent with PRO on the AGC loop, and all inbound dtmf frames."
+      />
+      <Readout name="hmac" label="TWILIO SIGNATURE" value={hmac.label} title={hmac.title} className={`tm-hmac tone-${hmac.tone}`} />
+    </div>
+  );
+}
+
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, onClose, onDemo, demoRunning = false }: Props) {
+export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false }: Props) {
   if (!open) return null;
   const rows = wire.slice(-120).reverse();
   return (
     <aside className="inspector" aria-label="Protocol inspector">
       <header className="inspector-head">
-        <span>PROTOCOL INSPECTOR · CONVERSATIONRELAY WIRE</span>
+        <span>PROTOCOL INSPECTOR · CONVERSATIONRELAY</span>
         <span className="inspector-actions">
           {onDemo && (
             <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={onDemo} title="Auto-play the full rescue over the live WebSocket">
@@ -33,6 +72,7 @@ export function ProtocolInspector({ open, wire, onClose, onDemo, demoRunning = f
           </button>
         </span>
       </header>
+      <TelemetryStrip t={telemetry} hmac={hmac} />
       <div className="inspector-legend mono">
         <span className="dir-in">▼ IN</span> Twilio → server · <span className="dir-out">▲ OUT</span> server → Twilio
       </div>

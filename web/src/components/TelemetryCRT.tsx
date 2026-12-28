@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import type { CrossLink } from "../lib/crosslink";
 import type { ScopeDriver } from "../lib/scope";
 import type { Channel, Craft } from "../lib/types";
 
@@ -35,14 +36,15 @@ export function sparkPath(values: number[], min: number, max: number, w = SW, h 
     .join(" ");
 }
 
-function Gauge({ g, craft }: { g: GaugeDef; craft: Craft }) {
+function Gauge({ g, craft, tag }: { g: GaugeDef; craft: Craft; tag?: string }) {
   const value = craft[g.k];
   const level = craft.levels[g.k];
   const series = [...(craft.history[g.k] ?? []), value].slice(-48);
   const y = (v: number) => SH - ((v - g.min) / (g.max - g.min)) * SH;
   const rate = craft.rates[g.k] * 60;
   return (
-    <div className={`gauge lvl-${level}`}>
+    <div className={`gauge lvl-${level} ${tag ? "xlink" : ""}`} data-channel={g.k}>
+      {tag && <span className="xlink-badge mono">◆ {tag}</span>}
       <div className="gauge-head">
         <span className="gauge-label">{g.label}</span>
         <span className="gauge-sub">{g.sub}</span>
@@ -67,7 +69,7 @@ function Gauge({ g, craft }: { g: GaugeDef; craft: Craft }) {
 const CORRIDOR = "M 86 112 C 150 40, 285 34, 334 92 C 352 116, 340 142, 312 140 C 250 136, 170 170, 88 124";
 const DRIFT = "M 318 82 C 350 70, 372 96, 360 124 C 352 146, 372 172, 418 196";
 
-function Trajectory({ craft }: { craft: Craft }) {
+function Trajectory({ craft, linked }: { craft: Craft; linked: boolean }) {
   const corridorRef = useRef<SVGPathElement>(null);
   const driftRef = useRef<SVGPathElement>(null);
   const ret = craft.trajectory === "free_return";
@@ -84,7 +86,7 @@ function Trajectory({ craft }: { craft: Craft }) {
     m.setAttribute("transform", `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
   }, [ret, progress]);
   return (
-    <svg className="traj" viewBox="0 0 420 210" preserveAspectRatio="xMidYMid meet" aria-label="Lunar free-return trajectory scope">
+    <svg className={`traj ${linked ? "xlink" : ""}`} viewBox="0 0 420 210" preserveAspectRatio="xMidYMid meet" aria-label="Lunar free-return trajectory scope">
       {[30, 60, 90, 120, 150, 180].map((yy) => (
         <line key={yy} x1="0" x2="420" y1={yy} y2={yy} className="grid" />
       ))}
@@ -185,9 +187,11 @@ interface Props {
   scope: ScopeDriver;
   remote: boolean;
   outcome: { outcome: string; label: string; debrief: string } | null;
+  /** Focused procedure step or interlock: frames the matching tiles and arc. */
+  xlink?: CrossLink | null;
 }
 
-export function TelemetryCRT({ craft, scope, remote, outcome }: Props) {
+export function TelemetryCRT({ craft, scope, remote, outcome, xlink = null }: Props) {
   return (
     <section className="panel crt-panel" aria-label="Telemetry CRT">
       <header className="panel-label">
@@ -198,11 +202,12 @@ export function TelemetryCRT({ craft, scope, remote, outcome }: Props) {
         <div className="crt-glass">
           <div className="crt-gauges">
             {GAUGES.map((g) => (
-              <Gauge key={g.k} g={g} craft={craft} />
+              <Gauge key={g.k} g={g} craft={craft} tag={xlink?.channels.includes(g.k) ? xlink.tag : undefined} />
             ))}
           </div>
-          <div className="crt-traj">
-            <Trajectory craft={craft} />
+          <div className={`crt-traj ${xlink?.arc ? "xlink" : ""}`}>
+            {xlink?.arc && <span className="xlink-badge mono">◆ {xlink.tag} · FREE-RETURN ARC</span>}
+            <Trajectory craft={craft} linked={Boolean(xlink?.arc)} />
           </div>
           <Waveform scope={scope} remote={remote} />
           {outcome && (

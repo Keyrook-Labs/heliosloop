@@ -2,7 +2,7 @@
 
 **A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon.
 
-![Crisis: EECOM cut off mid-callout, FIDO reading the burn, O2 venting](docs/screenshot-crisis.png)
+![Crisis: EECOM cut off mid-callout, O2 venting, step 01 cross-linked to its CRT tile, EECOM's readback and the DSKY](docs/screenshot-crisis.png)
 
 ![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL](docs/screenshot-console.png)
 
@@ -27,6 +27,11 @@ Close Cryo-2 (`2102#`), shed Bus B (`2508#`), get Claire to rig the lithium-hydr
 - **DTMF is a real command channel.** The AGC loop has no speech input: 4-digit VERB/NOUN codes, `#` confirms, `*` clears, a 5th digit is `OPR ERR`. `3742` checks interlocks (Cryo-2 isolated, Bus B shed, CAPCOM GO) and refuses until all three hold.
 - **Hardware cues instead of robot speech.** Five procedural WAVs (`master_alarm`, Quindar `comm_beep` at 2525/2475 Hz, `dsky_confirm`, `dsky_reject`, `loop_switch`) go out as ConversationRelay `play` frames. In the browser simulator, OS speech synthesis is **off by default** (`OS Voice: Off`).
 - **Console foley, synthesized in WebAudio.** Keying the loop plays the NASA Quindar intro tone (2525 Hz, 250 ms) and unkeying plays the outro tone (2475 Hz, 250 ms). DSKY keys make a micro-switch click and changing loops clacks a relay. Nothing sounds until your first click or keypress.
+
+## On the console
+
+- **Procedure cross-link.** Click a step in the Emergency Procedure card, or a TEI interlock chip. CRT 2 frames the matching tile (step 03 also frames the trajectory arc), the comm loop that holds the readback or interlock gets a tab, and the transcript scrolls to the line where it was said. A code lost to a barge-in is marked `NOT HEARD`. On a `READY` step the DSKY ghosts the VERB/NOUN digits and brackets the next key, starting with `4` to arm the AGC.
+- **Live ConversationRelay telemetry.** The Protocol Inspector header totals TTFT (average and last, on the server clock from `prompt` in to first `text` token out), barge-in rollbacks and characters cut, `language` switches, DSKY commands and DTMF keys. The signature readout says `HMAC off · simulator` in the browser, and `HMAC verified` only for a live call on a server that validates `X-Twilio-Signature`.
 
 ## Run it locally (no API keys needed)
 
@@ -81,11 +86,11 @@ Gameplay never depends on the LLM. Intents and spacecraft state are decided by d
 
 ```bash
 .venv/bin/pytest -q                                   # 50 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 51 Vitest tests
+cd web && npm run typecheck && npm test && npm run build   # 70 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py      # 1280×800 crisis + ?demo=1 rescue screenshots (headless Chrome, --mute-audio --hide-scrollbars)
 ```
 
-Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against the Twilio SDK), physics determinism and every failure mode, all three DSKY codes, `OPR ERR`, the out-of-order `3742` guard, interrupt rollback and persistence, the French switch, returning-caller memory, reconnects, token rate limits, outbound gating, LLM fallback, Quindar tone frequency, and a full rescue over both the session API and real WebSockets. Frontend tests cover DTMF frequencies, the DSKY parser, the remote-call scope driver, spoken-prefix slicing, the simulator's barge-in frames, muted-by-default OS speech, the Quindar 2525/2475 Hz constants and foley gesture/mute gating, the order of the demo rescue walkthrough, and CSS rules (no `border-left` stripes, no blurred shadows, no purple, the full palette, CRT scanline and keycap depth rules, page locked against scrolling).
+Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against the Twilio SDK), physics determinism and every failure mode, all three DSKY codes, `OPR ERR`, the out-of-order `3742` guard, interrupt rollback and persistence, the French switch, returning-caller memory, reconnects, token rate limits, outbound gating, LLM fallback, Quindar tone frequency, and a full rescue over both the session API and real WebSockets. Frontend tests cover DTMF frequencies, the DSKY parser, the remote-call scope driver, spoken-prefix slicing, the simulator's barge-in frames, muted-by-default OS speech, the Quindar 2525/2475 Hz constants and foley gesture/mute gating, the order of the demo rescue walkthrough, and CSS rules (no `border-left` stripes, no blurred shadows, no purple, the full palette, CRT scanline and keycap depth rules, page locked against scrolling). They also cover the procedure-to-CRT and interlock mappings, transcript tracing (including codes lost to a barge-in, and a check that the readback patterns match `server/crew.py`), the DSKY keying guide, telemetry aggregation and the signature readout.
 
 ## Layout
 

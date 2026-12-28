@@ -22,6 +22,8 @@ You call a Twilio number and become FLIGHT. Four loops:
 
 The spacecraft physics run in real time: O2 vents, Bus B voltage sags, CO2 climbs, ΔV margin bleeds. Close Cryo-2, shed Bus B, get the scrubber rigged and a crew GO, then burn for home. If you are too slow you get LOSS OF SIGNAL. Call back and the loop greets you with your last debrief.
 
+The console ties the voice loop to the hardware. Click a procedure step or a TEI interlock and CRT 2 frames the matching telemetry, the responsible loop key gets a tab, the transcript jumps to the line where the code was read back (or cut off by your barge-in), and the DSKY shows which digits to key. The Protocol Inspector totals TTFT, barge-in rollbacks, language switches and DSKY commands from the live ConversationRelay traffic.
+
 ## How we built it
 
 - **Twilio ConversationRelay** with `reportInputDuringAgentSpeech="any"`, `dtmfDetection`, interruptible speech, `en-US` and `fr-FR` `<Language>` elements and Google Neural2 voices (`en-US-Neural2-F/D/A/C` for EECOM, FIDO, AGC and CAPCOM; female `fr-FR-Neural2-A` for Claire in French). Each loop gets its own voice through `config` frames. Claire's switch uses `language` frames. Hardware cues go out as `play` frames.
@@ -39,7 +41,7 @@ The spacecraft physics run in real time: O2 vents, Bus B voltage sags, CO2 climb
 
 ## What we're proud of
 
-- 50 pytest + 51 Vitest tests, including a full rescue over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
+- 50 pytest + 70 Vitest tests, including a full rescue over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
 - The layout fits 1280×800 with no page scrollbars.
 - It plays well with no API keys at all.
 

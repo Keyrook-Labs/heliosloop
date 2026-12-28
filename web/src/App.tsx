@@ -4,13 +4,16 @@ import { FlightStrip } from "./components/FlightStrip";
 import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { TelemetryCRT } from "./components/TelemetryCRT";
+import { crossLink, linkReadout, transcriptMarks, type Focus } from "./lib/crosslink";
 import { DEMO_RESCUE, demoRequested, runDemo } from "./lib/demo";
+import { dskyGuide } from "./lib/dsky";
 import { isDtmfKey, keyFromKeyboard, playDtmf } from "./lib/dtmf";
 import { Foley } from "./lib/foley";
 import { ConsoleFeed, SimRelay, wsBase, type SpeechState } from "./lib/relay";
 import { ScopeDriver } from "./lib/scope";
 import { OsVoice } from "./lib/speech";
 import { initialConsole, reduceConsole, type ConsoleState } from "./lib/state";
+import { hmacBadge } from "./lib/telemetry";
 import { E164, ringPhone, startWebRtcCall, type VoiceCall } from "./lib/twilioVoice";
 import { INITIAL_CRAFT, LOOPS, type Craft, type View } from "./lib/types";
 
@@ -20,7 +23,7 @@ type LinkStatus = "idle" | "connecting" | "live" | "closed" | "denied";
 interface Health {
   provider: string;
   model: string;
-  twilio: { phone_number: string; webrtc: boolean; outbound: boolean };
+  twilio: { phone_number: string; webrtc: boolean; outbound: boolean; validate_signature: boolean };
   console_key_required: boolean;
 }
 
@@ -100,6 +103,7 @@ export default function App() {
   const [uplink, setUplink] = useState(false);
   const [demo, setDemo] = useState("");
   const [pressedKey, setPressedKey] = useState("");
+  const [focus, setFocus] = useState<Focus | null>(null);
   const pressTimer = useRef<number>(0);
   const demoRunning = demo !== "" && !demo.startsWith("DEMO COMPLETE");
 
@@ -186,6 +190,7 @@ export default function App() {
 
   const openFlightLoop = useCallback(() => {
     closeAll();
+    setFocus(null);
     const sid = `SIM-${hex(12)}`;
     modeRef.current = "sim";
     setMode("sim");
@@ -218,6 +223,7 @@ export default function App() {
 
   const openTwilio = useCallback(() => {
     closeAll();
+    setFocus(null);
     modeRef.current = "twilio";
     setMode("twilio");
     followRef.current = "";
@@ -274,6 +280,8 @@ export default function App() {
     },
     [pressKey, sayOnLoop],
   );
+
+  const toggleFocus = useCallback((f: Focus) => setFocus((cur) => (cur === f ? null : f)), []);
 
   const selectLoop = useCallback(
     (n: number) => {
@@ -333,6 +341,7 @@ export default function App() {
   const resetMission = useCallback(async () => {
     const id = csRef.current.view?.session.id;
     relayRef.current?.silence();
+    setFocus(null);
     if (!id) {
       dispatch({ type: "reset_local" });
       return;
@@ -509,6 +518,10 @@ export default function App() {
   const cues = loop === 4 ? agcCues(craft) : (VOICE_CUES[loop] ?? []);
   const loopInfo = LOOPS.find((l) => l.n === loop)!;
   const provider = (view?.session.provider ?? health?.provider ?? "mock").toUpperCase();
+  const xlink = focus ? crossLink(focus, craft) : null;
+  const marks = xlink ? transcriptMarks(xlink, cs.entries) : [];
+  const readout = xlink ? { tag: xlink.tag, lines: linkReadout(xlink, craft, view?.learned ?? [], marks) } : null;
+  const guide = xlink?.dsky ? dskyGuide(xlink.code, view?.dsky.buffer ?? "", loop, view !== null) : null;
 
   return (
     <div className="app">
@@ -628,8 +641,10 @@ export default function App() {
               {LOOPS.map((l) => {
                 const active = l.n === loop && mode !== "idle";
                 const talking = speakingLoop === l.n;
+                const role = xlink?.loops.find((x) => x.n === l.n)?.role;
                 return (
-                  <button key={l.n} type="button" className={`loopkey ${active ? "active" : ""} ${talking ? "talking" : ""}`} onClick={() => selectLoop(l.n)} aria-pressed={active}>
+                  <button key={l.n} type="button" className={`loopkey ${active ? "active" : ""} ${talking ? "talking" : ""} ${role ? "xlink" : ""}`} onClick={() => selectLoop(l.n)} aria-pressed={active}>
+                    {role && <span className="xlink-badge mono">{role === "readback" ? "READBACK" : "INTERLOCK"}</span>}
                     <span className="cap">
                       <span className="cap-num mono">{l.n}</span>
                       <span className="cap-call">{l.callsign}</span>
@@ -655,7 +670,7 @@ export default function App() {
               <span>AGC-71 DSKY · LOOP 4</span>
               <span className="panel-label-right mono">VERB NOUN PRO · # CONFIRMS · * CLEARS</span>
             </header>
-            <Dsky dsky={view?.dsky ?? null} craft={craft} uplink={uplink} armed={loop === 4 && mode !== "idle"} pressed={pressedKey} onKey={pressKey} />
+            <Dsky dsky={view?.dsky ?? null} craft={craft} uplink={uplink} armed={loop === 4 && mode !== "idle"} pressed={pressedKey} onKey={pressKey} guide={guide} />
           </section>
 
           <section className="panel cues" aria-label="Loop cues">
@@ -676,12 +691,20 @@ export default function App() {
         </div>
 
         <div className="col-right">
-          <TelemetryCRT craft={craft} scope={scope} remote={mode === "twilio"} outcome={view ? outcome : null} />
+          <TelemetryCRT craft={craft} scope={scope} remote={mode === "twilio"} outcome={view ? outcome : null} xlink={xlink} />
           <div className="lower">
-            <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} />
-            <ProcedureLedger craft={craft} learned={view?.learned ?? []} />
+            <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} focus={focus} marks={marks} code={xlink?.code} />
+            <ProcedureLedger craft={craft} learned={view?.learned ?? []} focus={focus} onFocus={toggleFocus} readout={readout} />
           </div>
-          <ProtocolInspector open={inspector} wire={cs.wire} onClose={() => setInspector(false)} onDemo={() => void runRescueDemo()} demoRunning={demoRunning} />
+          <ProtocolInspector
+            open={inspector}
+            wire={cs.wire}
+            telemetry={cs.telemetry}
+            hmac={hmacBadge(mode, view?.session.mode, health?.twilio.validate_signature)}
+            onClose={() => setInspector(false)}
+            onDemo={() => void runRescueDemo()}
+            demoRunning={demoRunning}
+          />
         </div>
       </main>
     </div>

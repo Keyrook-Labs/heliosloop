@@ -2,7 +2,8 @@
 
 Starts uvicorn on a free port with a throwaway SQLite DB, drives the browser
 simulator through ``window.heliosLoop`` (crisis) and the ``?demo=1`` rescue
-walkthrough (splashdown), writes PNGs, then stops everything.
+walkthrough (splashdown), writes PNGs, then stops everything. The crisis shot
+selects procedure step 01 to show the CRT / loop / DSKY cross-link.
 
     .venv/bin/python scripts/capture_screenshots.py [out_dir]
 
@@ -91,7 +92,7 @@ OVERFLOW_JS = """
   const d = document.documentElement;
   const page = {sw: d.scrollWidth, sh: d.scrollHeight, iw: innerWidth, ih: innerHeight};
   const clipped = [];
-  for (const el of document.querySelectorAll('.panel, .loopkey, .tbtn, .gauge, .ledger-step, .lamp, .key, .linkline, .dsky-el')) {
+  for (const el of document.querySelectorAll('.panel, .loopkey, .tbtn, .gauge, .ledger-step, .card, .lamp, .key, .linkline, .dsky-el, .el-cell')) {
     const r = el.getBoundingClientRect();
     if (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) clipped.push(el.className + ' offscreen');
     if (el.scrollHeight > el.clientHeight + 2 && !el.classList.contains('paper')) clipped.push(el.className + ' v-overflow ' + el.scrollHeight + '>' + el.clientHeight);
@@ -122,6 +123,8 @@ async def drive(port: int, cdp_port: int, out: Path) -> None:
         await cdp.idle()
         await cdp.js("window.heliosLoop.say('FIDO, give me the burn.')")
         await asyncio.sleep(2.2)
+        await cdp.js("""document.querySelector('[data-step="01"]').click()""")
+        await asyncio.sleep(0.3)
         report = await cdp.js(OVERFLOW_JS)
         print("crisis layout:", json.dumps(report))
         await cdp.shot(out / "screenshot-crisis.png")
