@@ -1,0 +1,93 @@
+# HELIOS LOOP
+
+**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon.
+
+You dial a Twilio number and you are FLIGHT, the Flight Director, on the Mission Control voice loop. Helios-4 is in lunar orbit with a venting oxygen tank, a shorted fuel cell and a cabin filling with CO2. Four loops answer you:
+
+| Key | Loop | Who | What they do |
+|---|---|---|---|
+| `1` | EECOM | Elena Vance | Reads O2 and Bus B telemetry fast. Gives you codes `2102` and `2508`. Cut her off and she drops the rest and answers you. |
+| `2` | FIDO | Marcus Okafor | Owns the free-return burn: `V37 N42`, gimbal 314, 38.4 m/s. |
+| `3` | CAPCOM | Cmdr. Claire Laurent (ESA, aboard Helios-4) | Breaks into French under stress. Answer her in French to calm her. The relay switches `en-US ↔ fr-FR` mid-call. |
+| `4` | AGC-71 DSKY | Flight computer | Keypad only. `VERB NOUN` then `#` (PRO); `*` clears. |
+
+Close Cryo-2 (`2102#`), shed Bus B (`2508#`), get Claire to rig the lithium-hydroxide adapter and give a GO, then burn (`3742#`). You get **CREW SAFE · SPLASHDOWN NOMINAL**. If O2 reaches 0%, Bus B drops below 21.0 V or CO2 reaches 15 mmHg first, you get **LOSS OF SIGNAL**. Call back and the loop remembers your last shift.
+
+![Console after splashdown](docs/screenshot-console.png)
+
+## What makes it voice-first
+
+- **Barge-in is part of the game.** `reportInputDuringAgentSpeech="any"`. When you interrupt EECOM, the server cancels her turn, cuts her transcript line at Twilio's `utteranceUntilInterrupt`, stores the unspoken tail in SQLite, and prints it struck through on the flight strip. Codes she never got to say are not marked as learned.
+- **Live language switching.** Claire's panic burst sends `{"type":"language","ttsLanguage":"fr-FR","transcriptionLanguage":"fr-FR"}` before her French line. "English please" switches back.
+- **One voice per loop.** Each loop sets its own Google Neural2 voice with a `config` frame (`en-US-Neural2-F/D/A/C`, `fr-FR-Neural2-B`).
+- **DTMF is a real command channel.** The AGC loop has no speech input: 4-digit VERB/NOUN codes, `#` confirms, `*` clears, a 5th digit is `OPR ERR`. `3742` checks interlocks (Cryo-2 isolated, Bus B shed, CAPCOM GO) and refuses until all three hold.
+- **Hardware cues instead of robot speech.** Five procedural WAVs (`master_alarm`, Quindar `comm_beep` at 2525/2475 Hz, `dsky_confirm`, `dsky_reject`, `loop_switch`) go out as ConversationRelay `play` frames. In the browser simulator, OS speech synthesis is **off by default** (`OS Voice: Off`).
+
+## Run it locally (no API keys needed)
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m server.audio_gen          # writes audio/*.wav
+(cd web && npm ci && npm run build)
+.venv/bin/uvicorn server.app:app --port 8000 --workers 1
+# open http://127.0.0.1:8000 → Open Flight Loop
+```
+
+The simulator speaks the same ConversationRelay protocol over `/ws/sim` that Twilio speaks over `/ws/relay`, so everything in the browser also runs on a real call. Type on the loop, use **Hold to Talk** (Web Speech API), press **CUT IN** to barge in, and key the DSKY with the on-screen pad or your keyboard (Enter = PRO, Esc = CLR).
+
+For development: `cd web && npm run dev` (Vite proxies `/api`, `/ws`, `/audio` to port 8000).
+
+## Put it on a phone
+
+See [docs/DEPLOY_TWILIO.md](docs/DEPLOY_TWILIO.md). In short: expose the server over HTTPS, set `PUBLIC_BASE_URL` and `TWILIO_AUTH_TOKEN`, and point your number's Voice webhook at `POST {PUBLIC_BASE_URL}/twiml/voice`. Click **Via Twilio** in the console to watch live calls on the operator feed.
+
+## Configuration
+
+All settings come from environment variables; see [.env.example](.env.example). The important ones:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `mock` | `mock` (offline, deterministic), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`) |
+| `TWILIO_VALIDATE_SIGNATURE` | `true` | HMAC-SHA1 check on `/twiml/*` and the `/ws/relay` handshake |
+| `CONSOLE_API_KEY` | empty | Gates `/ws/console/live`, real-call session APIs and `/api/call/outbound` (header `X-Console-Api-Key` or WS subprotocol `auth.<key>`) |
+| `HELIOS_TIME_SCALE` | `1` | Mission seconds per wall second |
+
+Gameplay never depends on the LLM. Intents and spacecraft state are decided by deterministic code (`server/crew.py`, `server/spacecraft.py`). The LLM only words the reply, and if it fails before the first token the mock line is spoken instead.
+
+## API
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/twiml/voice` | Signed. Returns `<Connect><ConversationRelay>` with en-US + fr-FR `<Language>` elements |
+| `POST` | `/twiml/after` | Connect action callback, hangs up |
+| `WS` | `/ws/relay` | Twilio ConversationRelay (signed handshake) |
+| `WS` | `/ws/sim` | Browser simulator, same protocol |
+| `WS` | `/ws/console/{session_id}` / `live` | State, transcript, rollback, wire frames |
+| `GET` | `/api/health` | Provider, DB journal mode, Twilio capabilities |
+| `GET` | `/api/twilio/token` | Voice SDK token, rate-limited per IP |
+| `POST` | `/api/call/outbound` | `{ "to": "+1…" }`, E.164 validated, key-gated, rate-limited |
+| `GET` | `/api/sessions/{id}` | Live or persisted session |
+| `POST` | `/api/sessions/{id}/reset` | Restart the crisis at MET 104:12:08 |
+
+## Tests
+
+```bash
+.venv/bin/pytest -v                                   # 50 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 37 Vitest tests
+.venv/bin/python scripts/capture_screenshots.py      # 1280×800 crisis + rescue screenshots
+```
+
+Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against the Twilio SDK), physics determinism and every failure mode, all three DSKY codes, `OPR ERR`, the out-of-order `3742` guard, interrupt rollback and persistence, the French switch, returning-caller memory, reconnects, token rate limits, outbound gating, LLM fallback, Quindar tone frequency, and a full rescue over both the session API and real WebSockets. Frontend tests cover DTMF frequencies, the DSKY parser, the remote-call scope driver, spoken-prefix slicing, the simulator's barge-in frames, muted-by-default OS speech, and CSS rules (no `border-left` stripes, no blurred shadows, no purple, the full palette, page locked against scrolling).
+
+## Layout
+
+```
+server/   app.py relay.py crew.py spacecraft.py llm.py db.py twilio_io.py audio_gen.py config.py
+web/      React 19 + TypeScript + Vite console
+tests/    pytest suite
+scripts/  capture_screenshots.py (headless Chrome over CDP)
+docs/     ARCHITECTURE.md DEPLOY_TWILIO.md DEMO_SCRIPT.md DEVPOST_SUBMISSION.md architecture.svg
+```
+
+MIT licensed. Helios-4 and its crew are fictional; the console borrows its discipline from Apollo-era Houston MOCR.

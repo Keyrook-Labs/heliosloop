@@ -1,0 +1,32 @@
+app = "heliosloop"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  LLM_PROVIDER = "mock"
+  TWILIO_VALIDATE_SIGNATURE = "true"
+  HELIOS_DB_PATH = "/data/helios.db"
+  # Set PUBLIC_BASE_URL = "https://heliosloop.fly.dev" so Twilio signatures validate behind the proxy.
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"   # a live call must not lose its machine mid-crisis
+  min_machines_running = 1
+
+[[http_service.checks]]
+  grace_period = "10s"
+  interval = "30s"
+  method = "GET"
+  path = "/api/health"
+  timeout = "5s"
+
+[mounts]
+  source = "helios_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

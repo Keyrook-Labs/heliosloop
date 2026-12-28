@@ -1,0 +1,111 @@
+import { KEYPAD } from "../lib/dtmf";
+import { parseDskyBuffer } from "../lib/dsky";
+import type { Craft, DskyState } from "../lib/types";
+import { SevenSeg } from "./SevenSeg";
+
+interface Props {
+  dsky: DskyState | null;
+  craft: Craft;
+  uplink: boolean;
+  armed: boolean;
+  onKey: (k: string) => void;
+}
+
+function reg(value: number): string {
+  const n = Math.round(Math.abs(value) * 10);
+  return (value < 0 ? "−" : "+") + String(n).padStart(5, "0").slice(-5);
+}
+
+const KEY_SUB: Record<string, string> = { "#": "PRO", "*": "CLR", "0": "", "4": "AGC" };
+
+export function Dsky({ dsky, craft, uplink, armed, onKey }: Props) {
+  const buffer = dsky?.buffer ?? "";
+  const last = dsky?.last ?? null;
+  let { verb, noun } = parseDskyBuffer(buffer);
+  if (!buffer && last && /^\d{4}$/.test(last.code)) {
+    verb = last.code.slice(0, 2);
+    noun = last.code.slice(2, 4);
+  }
+  const oprErr = Boolean(dsky?.opr_err);
+  const lamps = [
+    { k: "UPLINK ACTY", on: uplink, tone: "white" },
+    { k: "COMP ACTY", on: Boolean(dsky?.comp_acty), tone: "green" },
+    { k: "OPR ERR", on: oprErr, tone: "amber" },
+    { k: "MASTER ALARM", on: craft.master_alarm, tone: "red" },
+  ];
+  const keying = buffer.length > 0;
+  return (
+    <div className="dsky">
+      <div className="dsky-lamps" aria-label="DSKY annunciators">
+        {lamps.map((l) => (
+          <span key={l.k} className={`lamp lamp-${l.tone} ${l.on ? "is-on" : ""} ${l.k === "MASTER ALARM" && l.on ? "blink" : ""}`}>
+            {l.k}
+          </span>
+        ))}
+      </div>
+      <div className="dsky-body">
+        <div className="dsky-el" aria-live="polite">
+          <div className="el-row el-top">
+            <div className={`el-cell el-acty ${dsky?.comp_acty ? "lit" : ""}`}>
+              COMP
+              <br />
+              ACTY
+            </div>
+            <div className="el-cell">
+              <span className="el-label">PROG</span>
+              <SevenSeg value={dsky?.prog === "40" || craft.tei_executed ? "40" : "64"} size={26} label="program" />
+            </div>
+          </div>
+          <div className="el-row">
+            <div className={`el-cell ${keying && buffer.length < 2 ? "keying" : ""}`}>
+              <span className="el-label">VERB</span>
+              <SevenSeg value={verb} size={26} label={`verb ${verb}`} />
+            </div>
+            <div className={`el-cell ${keying && buffer.length >= 2 ? "keying" : ""}`}>
+              <span className="el-label">NOUN</span>
+              <SevenSeg value={noun} size={26} label={`noun ${noun}`} />
+            </div>
+          </div>
+          <div className="el-rule" />
+          {[
+            ["R1", "O2 %", craft.o2],
+            ["R2", "BUS V", craft.bus_b],
+            ["R3", "ΔV M/S", craft.dv_margin],
+          ].map(([r, unit, val]) => (
+            <div className="el-reg" key={r as string}>
+              <span className="el-reg-label">{unit as string}</span>
+              <SevenSeg value={reg(val as number)} size={17} label={`${unit} ${(val as number).toFixed(1)}`} />
+            </div>
+          ))}
+        </div>
+        <div className={`keypad ${armed ? "armed" : ""}`} role="group" aria-label="DTMF keypad">
+          {KEYPAD.flat().map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={`key ${k === "#" ? "key-pro" : ""} ${k === "*" ? "key-clr" : ""}`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onKey(k);
+              }}
+              aria-label={k === "#" ? "PRO (pound)" : k === "*" ? "CLR (star)" : `key ${k}`}
+            >
+              <span className="key-main">{k}</span>
+              <span className="key-sub">{KEY_SUB[k] ?? ""}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="dsky-msg mono">
+        {last ? (
+          <span className={last.ok ? "msg-ok" : "msg-err"}>
+            {last.code ? `V${last.code.slice(0, 2)} N${last.code.slice(2, 4)} · ` : ""}
+            {last.message}
+          </span>
+        ) : (
+          <span className="msg-idle">{armed ? "AGC LOOP ARMED · KEY VERB NOUN, THEN PRO" : "PRESS 4 TO ARM THE AGC KEYPAD"}</span>
+        )}
+      </div>
+    </div>
+  );
+}

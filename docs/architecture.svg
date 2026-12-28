@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 560" font-family="IBM Plex Sans, system-ui, sans-serif">
+  <rect width="1100" height="560" fill="#171B18"/>
+  <text x="28" y="40" fill="#EFEAD8" font-size="20" font-weight="700" letter-spacing="3">HELIOS LOOP · ARCHITECTURE</text>
+  <text x="28" y="62" fill="#A6B0A8" font-size="12">One FastAPI process (uvicorn --workers 1) · SQLite WAL · Twilio ConversationRelay</text>
+
+  <g font-size="12">
+    <!-- callers -->
+    <rect x="28" y="100" width="210" height="80" fill="#0B120E" stroke="#6BF178"/>
+    <text x="42" y="124" fill="#6BF178" font-weight="700" letter-spacing="1">PHONE (PSTN)</text>
+    <text x="42" y="144" fill="#A6B0A8">Caller dials Twilio number</text>
+    <text x="42" y="162" fill="#A6B0A8">speech + DTMF keypad</text>
+
+    <rect x="28" y="200" width="210" height="80" fill="#0B120E" stroke="#6BF178"/>
+    <text x="42" y="224" fill="#6BF178" font-weight="700" letter-spacing="1">BROWSER WEBRTC</text>
+    <text x="42" y="244" fill="#A6B0A8">Twilio Voice SDK token</text>
+    <text x="42" y="262" fill="#A6B0A8">GET /api/twilio/token (rate-limited)</text>
+
+    <rect x="28" y="330" width="210" height="96" fill="#0B120E" stroke="#F2B705"/>
+    <text x="42" y="354" fill="#F2B705" font-weight="700" letter-spacing="1">BROWSER SIMULATOR</text>
+    <text x="42" y="374" fill="#A6B0A8">ConversationRelay emulator</text>
+    <text x="42" y="392" fill="#A6B0A8">setup/prompt/dtmf/interrupt</text>
+    <text x="42" y="410" fill="#A6B0A8">OS speech muted by default</text>
+
+    <!-- twilio -->
+    <rect x="300" y="100" width="230" height="180" fill="#0B120E" stroke="#E5483A"/>
+    <text x="314" y="124" fill="#E5483A" font-weight="700" letter-spacing="1">TWILIO</text>
+    <text x="314" y="146" fill="#EFEAD8">POST /twiml/voice  (HMAC-SHA1)</text>
+    <text x="314" y="166" fill="#A6B0A8">&lt;ConversationRelay</text>
+    <text x="324" y="184" fill="#A6B0A8">reportInputDuringAgentSpeech="any"</text>
+    <text x="324" y="202" fill="#A6B0A8">dtmfDetection interruptible</text>
+    <text x="324" y="220" fill="#A6B0A8">en-US Neural2-F/D/A/C</text>
+    <text x="324" y="238" fill="#A6B0A8">fr-FR Neural2-B</text>
+    <text x="314" y="262" fill="#EFEAD8">STT (Deepgram) · TTS (Google)</text>
+
+    <!-- server -->
+    <rect x="590" y="100" width="300" height="326" fill="#1C211D" stroke="#A6B0A8"/>
+    <text x="604" y="124" fill="#EFEAD8" font-weight="700" letter-spacing="1">server/ (FastAPI)</text>
+    <rect x="604" y="138" width="272" height="66" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="616" y="158" fill="#6BF178" font-weight="700">relay.py · FlightLoopSession</text>
+    <text x="616" y="176" fill="#A6B0A8">WS /ws/relay (signed) · /ws/sim</text>
+    <text x="616" y="194" fill="#A6B0A8">text · play · language · config · end</text>
+    <rect x="604" y="214" width="132" height="62" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="614" y="234" fill="#6BF178" font-weight="700">crew.py</text>
+    <text x="614" y="252" fill="#A6B0A8">intents, loops,</text>
+    <text x="614" y="268" fill="#A6B0A8">spoken prefix</text>
+    <rect x="744" y="214" width="132" height="62" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="754" y="234" fill="#6BF178" font-weight="700">spacecraft.py</text>
+    <text x="754" y="252" fill="#A6B0A8">deterministic</text>
+    <text x="754" y="268" fill="#A6B0A8">physics + DSKY</text>
+    <rect x="604" y="286" width="132" height="62" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="614" y="306" fill="#6BF178" font-weight="700">llm.py</text>
+    <text x="614" y="324" fill="#A6B0A8">mock · Claude Haiku</text>
+    <text x="614" y="340" fill="#A6B0A8">· GPT-4.1 mini</text>
+    <rect x="744" y="286" width="132" height="62" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="754" y="306" fill="#6BF178" font-weight="700">db.py</text>
+    <text x="754" y="324" fill="#A6B0A8">SQLite WAL: sessions,</text>
+    <text x="754" y="340" fill="#A6B0A8">transcript, callers</text>
+    <rect x="604" y="358" width="272" height="56" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="616" y="378" fill="#6BF178" font-weight="700">ConsoleHub · /ws/console/{id | live}</text>
+    <text x="616" y="398" fill="#A6B0A8">state · transcript · rollback · wire frames</text>
+
+    <!-- console -->
+    <rect x="930" y="100" width="146" height="326" fill="#EFEAD8" stroke="#1C201D"/>
+    <text x="942" y="124" fill="#1C201D" font-weight="700" letter-spacing="1">web/ CONSOLE</text>
+    <text x="942" y="148" fill="#1C201D">React 19 + Vite</text>
+    <text x="942" y="172" fill="#545B55">Comm loops 1–4</text>
+    <text x="942" y="190" fill="#545B55">DSKY + keypad</text>
+    <text x="942" y="208" fill="#545B55">Telemetry CRT</text>
+    <text x="942" y="226" fill="#545B55">Trajectory scope</text>
+    <text x="942" y="244" fill="#545B55">Loop waveform</text>
+    <text x="942" y="262" fill="#545B55">Flight strip</text>
+    <text x="942" y="280" fill="#545B55">Procedure ledger</text>
+    <text x="942" y="298" fill="#545B55">Protocol inspector</text>
+
+    <!-- arrows -->
+    <g stroke="#A6B0A8" stroke-width="1.5" fill="none">
+      <path d="M238 140 H300"/><path d="M238 240 H300"/>
+      <path d="M530 170 H590"/><path d="M530 210 H590"/>
+      <path d="M238 378 H560 V190 H590"/>
+      <path d="M890 386 H930"/>
+    </g>
+    <text x="536" y="164" fill="#A6B0A8" font-size="10">TwiML</text>
+    <text x="536" y="226" fill="#A6B0A8" font-size="10">WSS</text>
+    <text x="300" y="370" fill="#A6B0A8" font-size="10">same protocol over /ws/sim</text>
+    <text x="893" y="378" fill="#A6B0A8" font-size="10">WS</text>
+
+    <rect x="28" y="460" width="1048" height="74" fill="#0B120E" stroke="#3E8A4C"/>
+    <text x="42" y="484" fill="#6BF178" font-weight="700" letter-spacing="1">TURN FLOW</text>
+    <text x="42" y="504" fill="#A6B0A8">prompt → advance physics → parse loop switch → intent → action on spacecraft (authoritative) → dialogue engine voices the result → text tokens</text>
+    <text x="42" y="522" fill="#A6B0A8">interrupt → cancel in-flight turn → slice utteranceUntilInterrupt → persist rollback → broadcast → next reply opens "Copy, FLIGHT."</text>
+  </g>
+</svg>
