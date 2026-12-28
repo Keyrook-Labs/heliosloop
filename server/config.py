@@ -42,6 +42,7 @@ class Settings:
     twilio_validate_signature: bool = True
     console_api_key: str = ""
     voice_eecom: str = "en-US-Neural2-F"
+    voice_gnc: str = "en-US-Neural2-J"  # Scenario 02 seats GNC on loop 1
     voice_fido: str = "en-US-Neural2-D"
     voice_agc: str = "en-US-Neural2-A"
     voice_capcom_en: str = "en-US-Neural2-C"
@@ -75,6 +76,7 @@ class Settings:
             twilio_validate_signature=_bool("TWILIO_VALIDATE_SIGNATURE", True),
             console_api_key=env("CONSOLE_API_KEY", ""),
             voice_eecom=env("TTS_VOICE_EECOM", "en-US-Neural2-F"),
+            voice_gnc=env("TTS_VOICE_GNC", "en-US-Neural2-J"),
             voice_fido=env("TTS_VOICE_FIDO", "en-US-Neural2-D"),
             voice_agc=env("TTS_VOICE_AGC", "en-US-Neural2-A"),
             voice_capcom_en=env("TTS_VOICE_CAPCOM_EN", "en-US-Neural2-C"),

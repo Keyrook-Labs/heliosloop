@@ -6,6 +6,15 @@ export const VALID_CODES: Record<string, { verb: string; noun: string; label: st
   "3742": { verb: "37", noun: "42", label: "EXECUTE TEI BURN" },
 };
 
+/** Scenario 02 accepts only its own command. */
+export const RCS_CODES: typeof VALID_CODES = {
+  "3741": { verb: "37", noun: "41", label: "XFER TO AUX RCS BANK" },
+};
+
+export function codesFor(scenario: number): typeof VALID_CODES {
+  return scenario === 2 ? RCS_CODES : VALID_CODES;
+}
+
 export interface ParsedBuffer {
   verb: string; // always 2 chars, "_" for unkeyed digits
   noun: string;

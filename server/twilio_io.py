@@ -15,6 +15,7 @@ E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 DTMF_ALLOWED = set("0123456789*#")
 
 RELAY_HINTS = "EECOM,FIDO,CAPCOM,AGC,DSKY,Helios,Cryo,Bus B,scrubber,lithium hydroxide,verb,noun,TEI,free return"
+RCS_HINTS = "GNC,Manifold C,Quad Charlie,isolate,RCS,roll rate,aux bank"
 
 
 def compute_signature(auth_token: str, url: str, params: dict[str, str] | None = None) -> str:
@@ -48,26 +49,27 @@ def relay_ws_url(base_https: str) -> str:
     return "wss://" + base + "/ws/relay"
 
 
-def build_twiml(settings: Settings, base_https: str, welcome: str, caller_id: str) -> str:
+def build_twiml(settings: Settings, base_https: str, welcome: str, caller_id: str, scenario: int = 1) -> str:
     ws_url = relay_ws_url(base_https)
     action = base_https.rstrip("/") + "/twiml/after"
+    voice = settings.voice_gnc if scenario == 2 else settings.voice_eecom
     attrs = {
         "url": ws_url,
         "welcomeGreeting": welcome,
         "welcomeGreetingInterruptible": "any",
         "language": "en-US",
         "ttsProvider": "Google",
-        "voice": settings.voice_eecom,
+        "voice": voice,
         "transcriptionProvider": "Deepgram",
         "speechModel": "nova-3-general",
         "interruptible": "true",
         "dtmfDetection": "true",
         "reportInputDuringAgentSpeech": "any",
-        "hints": RELAY_HINTS,
+        "hints": f"{RELAY_HINTS},{RCS_HINTS}" if scenario == 2 else RELAY_HINTS,
     }
     attr_s = " ".join(f"{k}={quoteattr(v)}" for k, v in attrs.items())
     lang_en = (
-        f'<Language code="en-US" ttsProvider="Google" voice={quoteattr(settings.voice_eecom)} '
+        f'<Language code="en-US" ttsProvider="Google" voice={quoteattr(voice)} '
         f'transcriptionProvider="Deepgram" speechModel="nova-3-general"/>'
     )
     lang_fr = (
@@ -75,6 +77,8 @@ def build_twiml(settings: Settings, base_https: str, welcome: str, caller_id: st
         f'transcriptionProvider="Deepgram" speechModel="nova-3-general"/>'
     )
     param = f"<Parameter name=\"callerId\" value={quoteattr(caller_id)}/>"
+    if scenario == 2:
+        param += '<Parameter name="scenario" value="2"/>'
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         f"<Response><Connect action={quoteattr(action)}>"

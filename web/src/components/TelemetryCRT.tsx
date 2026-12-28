@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { CrossLink } from "../lib/crosslink";
+import { scenarioOf } from "../lib/scenarios";
 import type { ScopeDriver } from "../lib/scope";
+import { selectable } from "../lib/selectable";
 import type { Channel, Craft } from "../lib/types";
+import { AttitudeScope } from "./AttitudeScope";
 
 interface GaugeDef {
   k: Channel;
@@ -12,6 +15,7 @@ interface GaugeDef {
   max: number;
   red: number;
   caution: number;
+  digits?: number;
 }
 
 const GAUGES: GaugeDef[] = [
@@ -19,6 +23,13 @@ const GAUGES: GaugeDef[] = [
   { k: "bus_b", label: "MAIN BUS B", sub: "FUEL CELL 2", unit: "V", min: 20, max: 28, red: 21, caution: 24 },
   { k: "co2", label: "CABIN CO2", sub: "LiOH SCRUBBER", unit: "mmHg", min: 0, max: 16, red: 15, caution: 10 },
   { k: "dv_margin", label: "ΔV MARGIN", sub: "FREE-RETURN TEI", unit: "m/s", min: 0, max: 60, red: 0, caution: 25 },
+];
+
+const RCS_GAUGES: GaugeDef[] = [
+  { k: "roll_rate", label: "ROLL RATE", sub: "BODY AXIS", unit: "°/s", min: 0, max: 12.5, red: 12, caution: 5, digits: 2 },
+  { k: "rcs_prop", label: "RCS PROP", sub: "SM QUADS", unit: "%", min: 0, max: 70, red: 20, caution: 45 },
+  { k: "he_c", label: "QUAD C He", sub: "HELIUM FEED", unit: "psi", min: 0, max: 4500, red: 0, caution: 2600, digits: 0 },
+  { k: "he_abd", label: "QUADS A·B·D", sub: "HELIUM FEED", unit: "psi", min: 0, max: 4500, red: 0, caution: 2600, digits: 0 },
 ];
 
 const SW = 180;
@@ -37,11 +48,11 @@ export function sparkPath(values: number[], min: number, max: number, w = SW, h 
 }
 
 function Gauge({ g, craft, tag }: { g: GaugeDef; craft: Craft; tag?: string }) {
-  const value = craft[g.k];
-  const level = craft.levels[g.k];
+  const value = craft[g.k] ?? 0;
+  const level = craft.levels[g.k] ?? "nominal";
   const series = [...(craft.history[g.k] ?? []), value].slice(-48);
   const y = (v: number) => SH - ((v - g.min) / (g.max - g.min)) * SH;
-  const rate = craft.rates[g.k] * 60;
+  const rate = (craft.rates[g.k] ?? 0) * 60;
   return (
     <div className={`gauge lvl-${level} ${tag ? "xlink" : ""}`} data-channel={g.k}>
       {tag && <span className="xlink-badge mono">◆ {tag}</span>}
@@ -50,7 +61,7 @@ function Gauge({ g, craft, tag }: { g: GaugeDef; craft: Craft; tag?: string }) {
         <span className="gauge-sub">{g.sub}</span>
       </div>
       <div className="gauge-value mono">
-        {value.toFixed(1)}
+        {value.toFixed(g.digits ?? 1)}
         <span className="gauge-unit">{g.unit}</span>
       </div>
       <div className="gauge-meta mono">
@@ -187,33 +198,47 @@ interface Props {
   scope: ScopeDriver;
   remote: boolean;
   outcome: { outcome: string; label: string; debrief: string } | null;
-  /** Focused procedure step or interlock: frames the matching tiles and arc. */
+  /** Focused procedure step or interlock: frames the matching tiles and scope. */
   xlink?: CrossLink | null;
+  onDebrief?: () => void;
 }
 
-export function TelemetryCRT({ craft, scope, remote, outcome, xlink = null }: Props) {
+export function TelemetryCRT({ craft, scope, remote, outcome, xlink = null, onDebrief }: Props) {
+  const mission = scenarioOf(craft.scenario);
+  const rcs = craft.scenario === 2;
   return (
     <section className="panel crt-panel" aria-label="Telemetry CRT">
       <header className="panel-label">
         <span>TELEMETRY · CRT 2</span>
-        <span className="panel-label-right mono">HELIOS-4 · LUNAR ORBIT · MET {craft.met_str}</span>
+        <span className="panel-label-right mono">
+          HELIOS-4 · SCENARIO 0{mission.id} · {mission.title} · MET {craft.met_str}
+        </span>
       </header>
       <div className="crt-bezel">
         <div className="crt-glass">
           <div className="crt-gauges">
-            {GAUGES.map((g) => (
+            {(rcs ? RCS_GAUGES : GAUGES).map((g) => (
               <Gauge key={g.k} g={g} craft={craft} tag={xlink?.channels.includes(g.k) ? xlink.tag : undefined} />
             ))}
           </div>
           <div className={`crt-traj ${xlink?.arc ? "xlink" : ""}`}>
-            {xlink?.arc && <span className="xlink-badge mono">◆ {xlink.tag} · FREE-RETURN ARC</span>}
-            <Trajectory craft={craft} linked={Boolean(xlink?.arc)} />
+            {xlink?.arc && (
+              <span className="xlink-badge mono">
+                ◆ {xlink.tag} · {rcs ? "FDAI" : "FREE-RETURN ARC"}
+              </span>
+            )}
+            {rcs ? <AttitudeScope craft={craft} linked={Boolean(xlink?.arc)} /> : <Trajectory craft={craft} linked={Boolean(xlink?.arc)} />}
           </div>
           <Waveform scope={scope} remote={remote} />
           {outcome && (
-            <div className={`crt-outcome ${outcome.outcome === "splashdown" ? "ok" : "bad"}`} role="status">
+            <div className={`crt-outcome ${outcome.outcome === "splashdown" || outcome.outcome === "recovered" ? "ok" : "bad"}`} role="status">
               <span className="crt-outcome-label">{outcome.label}</span>
               {outcome.debrief && <span className="crt-outcome-debrief">{outcome.debrief}</span>}
+              {onDebrief && (
+                <button type="button" className="crt-outcome-file mono" onClick={onDebrief} {...selectable}>
+                  FILE FLIGHT DEBRIEF ▸
+                </button>
+              )}
             </div>
           )}
         </div>

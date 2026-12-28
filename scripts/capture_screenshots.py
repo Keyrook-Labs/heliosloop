@@ -1,13 +1,17 @@
-"""Capture 1280x800 console screenshots (crisis + rescue) with headless Chrome over CDP.
+"""Capture the 1280x800 console screenshots with headless Chrome over CDP.
 
-Starts uvicorn on a free port with a throwaway SQLite DB, drives the browser
-simulator through ``window.heliosLoop`` (crisis) and the ``?demo=1`` rescue
-walkthrough (splashdown), writes PNGs, then stops everything. The crisis shot
-selects procedure step 01 to show the CRT / loop / DSKY cross-link.
+Three shots: the Scenario 01 crisis (barge-in plus procedure cross-link), the
+``?demo=1`` rescue end state, and the Flight Director debrief filed after the
+``?demo=2`` Scenario 02 rescue. The run fails on any console error, failed
+request, HTTP status >= 400, clipped layout or an unexpected mission outcome.
 
     .venv/bin/python scripts/capture_screenshots.py [out_dir]
 
 Requires ``web/dist`` (run ``npm run build`` in web/) and Google Chrome.
+By default it starts its own server on a free port with a throwaway database.
+
+    HELIOS_SHOT_URL      drive an already running server instead
+    HELIOS_SHOT_PROFILE  Chrome --user-data-dir (removed afterwards either way)
 """
 from __future__ import annotations
 
@@ -51,6 +55,19 @@ class CDP:
     def __init__(self, ws):
         self.ws = ws
         self.n = 0
+        self.errors: list[str] = []
+
+    def _event(self, method: str, p: dict) -> None:
+        if method == "Runtime.exceptionThrown":
+            self.errors.append(f"exception: {p['exceptionDetails'].get('text')}")
+        elif method == "Runtime.consoleAPICalled" and p.get("type") in ("error", "assert"):
+            self.errors.append("console: " + " ".join(str(a.get("value", a.get("description", ""))) for a in p.get("args", [])))
+        elif method == "Log.entryAdded" and p["entry"].get("level") == "error":
+            self.errors.append(f"log: {p['entry'].get('text')} {p['entry'].get('url', '')}")
+        elif method == "Network.responseReceived" and p["response"].get("status", 0) >= 400:
+            self.errors.append(f"http {p['response']['status']}: {p['response']['url']}")
+        elif method == "Network.loadingFailed" and not p.get("canceled"):
+            self.errors.append(f"request failed: {p.get('errorText')} ({p.get('type')})")
 
     async def call(self, method: str, **params):
         self.n += 1
@@ -58,14 +75,26 @@ class CDP:
         await self.ws.send(json.dumps({"id": mid, "method": method, "params": params}))
         while True:
             msg = json.loads(await self.ws.recv())
-            if msg.get("id") == mid:
+            if "method" in msg:
+                self._event(msg["method"], msg.get("params", {}))
+            elif msg.get("id") == mid:
                 if "error" in msg:
                     raise RuntimeError(msg["error"])
                 return msg.get("result", {})
 
     async def js(self, expr: str):
         r = await self.call("Runtime.evaluate", expression=expr, awaitPromise=True, returnByValue=True)
+        if "exceptionDetails" in r:
+            raise RuntimeError(f"{expr!r}: {r['exceptionDetails'].get('text')}")
         return r.get("result", {}).get("value")
+
+    async def wait_for(self, expr: str, timeout: float = 30) -> None:
+        end = time.time() + timeout
+        while time.time() < end:
+            if await self.js(expr):
+                return
+            await asyncio.sleep(0.2)
+        raise RuntimeError(f"timeout waiting for {expr}")
 
     async def idle(self, quiet_ms: int = 700, timeout: float = 30) -> None:
         """Wait until the simulated loop has been silent for ``quiet_ms``."""
@@ -81,43 +110,89 @@ class CDP:
                     return
             await asyncio.sleep(0.1)
 
+    async def open(self, url: str) -> None:
+        await self.call("Page.navigate", url=url)
+        await asyncio.sleep(1.5)
+        await self.wait_for("Boolean(window.heliosLoop)")
+        await self.js("document.fonts.ready.then(() => true)")
+
     async def shot(self, path: Path) -> None:
         r = await self.call("Page.captureScreenshot", format="png", captureBeyondViewport=False)
         path.write_bytes(base64.b64decode(r["data"]))
         print(f"wrote {path}")
 
 
+# One-line readouts that end in an ellipsis when their text is too long.
+TRUNCATED_JS = """
+(() => [...document.querySelectorAll('.status-text, .panel-label-right, .loopkey-name, .dsky-msg, .cue, .debrief-note')]
+  .filter((el) => el.scrollWidth > el.clientWidth + 1)
+  .map((el) => `${el.className} truncated: ${el.textContent.trim().slice(0, 60)}`))()
+"""
+
+# Anything past the viewport, scrolling where it should not, or cut off by an ellipsis.
 OVERFLOW_JS = """
 (() => {
   const d = document.documentElement;
-  const page = {sw: d.scrollWidth, sh: d.scrollHeight, iw: innerWidth, ih: innerHeight};
   const clipped = [];
-  for (const el of document.querySelectorAll('.panel, .loopkey, .tbtn, .gauge, .ledger-step, .card, .lamp, .key, .linkline, .dsky-el, .el-cell')) {
+  if (d.scrollWidth > innerWidth || d.scrollHeight > innerHeight) clipped.push(`page ${d.scrollWidth}x${d.scrollHeight}`);
+  const sel = '.panel, .loopkey, .tbtn, .gauge, .ledger-step, .card, .lamp, .key, .linkline, .dsky-el, .el-cell, ' +
+    '.masthead, .masthead > *, .mkey, .btn, .interlocks, .xlink-slip, .crt-outcome, .debrief-frame, .debrief-sheet, .tty-head, .tty-columns';
+  for (const el of document.querySelectorAll(sel)) {
     const r = el.getBoundingClientRect();
-    if (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) clipped.push(el.className + ' offscreen');
-    if (el.scrollHeight > el.clientHeight + 2 && !el.classList.contains('paper')) clipped.push(el.className + ' v-overflow ' + el.scrollHeight + '>' + el.clientHeight);
+    const name = el.className;
+    if (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || r.left < -0.5) clipped.push(name + ' offscreen');
+    if (el.scrollHeight > el.clientHeight + 2) clipped.push(`${name} v-overflow ${el.scrollHeight}>${el.clientHeight}`);
+    if (el.scrollWidth > el.clientWidth + 2 && el.clientWidth > 0) clipped.push(`${name} h-overflow ${el.scrollWidth}>${el.clientWidth}`);
   }
-  return {page, clipped};
+  return clipped;
 })()
 """
 
 
-async def drive(port: int, cdp_port: int, out: Path) -> None:
+async def check_layout(cdp: CDP, label: str) -> None:
+    clipped = await cdp.js(OVERFLOW_JS) + await cdp.js(TRUNCATED_JS)
+    print(f"{label} layout:", "clean" if not clipped else json.dumps(clipped))
+    if clipped:
+        raise RuntimeError(f"{label}: clipped layout {clipped}")
+
+
+async def fly_demo(cdp: CDP, base: str, which: int, expected: str) -> None:
+    """Load ``?demo=N`` and let the one-click walkthrough fly it over the live WebSocket."""
+    await cdp.open(f"{base}/?demo={which}")
+    await cdp.wait_for("window.heliosLoop.demoRunning()", timeout=10)
+    started = time.time()
+    truncated: set[str] = set()
+    end = time.time() + 240
+    while await cdp.js("window.heliosLoop.demoRunning()"):
+        if time.time() > end:
+            raise RuntimeError(f"?demo={which} did not finish")
+        truncated.update(await cdp.js(TRUNCATED_JS))  # captions change as the demo flies
+        await asyncio.sleep(0.25)
+    await asyncio.sleep(1.0)
+    if truncated:
+        raise RuntimeError(f"?demo={which} truncated text: {sorted(truncated)}")
+    outcome = await cdp.js("window.heliosLoop.state().view && window.heliosLoop.state().view.craft.outcome")
+    print(f"?demo={which} took {time.time() - started:.1f}s, outcome {outcome}")
+    if outcome != expected:
+        raise RuntimeError(f"?demo={which} ended with outcome {outcome!r}")
+
+
+async def drive(base: str, cdp_port: int, out: Path) -> None:
     targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json").read())
     page = next(t for t in targets if t["type"] == "page")
     async with websockets.connect(page["webSocketDebuggerUrl"], max_size=50 * 1024 * 1024) as ws:
         cdp = CDP(ws)
-        await cdp.call("Page.enable")
-        await cdp.call("Runtime.enable")
+        for domain in ("Page", "Runtime", "Log", "Network"):
+            await cdp.call(f"{domain}.enable")
         await cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
-        await cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/")
-        await asyncio.sleep(2.0)
-        await cdp.js("document.fonts.ready.then(() => true)")
+
+        # 1. Scenario 01 crisis: barge in on EECOM, then cross-link procedure step 01.
+        await cdp.open(f"{base}/")
         await cdp.js("window.heliosLoop.open()")
         await asyncio.sleep(1.2)
         await cdp.js("window.heliosLoop.setPace(34)")
         await asyncio.sleep(6.5)
-        await cdp.js("window.heliosLoop.cutIn()")  # barge in on EECOM's opening callout
+        await cdp.js("window.heliosLoop.cutIn()")
         await asyncio.sleep(0.8)
         await cdp.js("window.heliosLoop.say('EECOM, what do I do?')")
         await cdp.idle()
@@ -125,60 +200,62 @@ async def drive(port: int, cdp_port: int, out: Path) -> None:
         await asyncio.sleep(2.2)
         await cdp.js("""document.querySelector('[data-step="01"]').click()""")
         await asyncio.sleep(0.3)
-        report = await cdp.js(OVERFLOW_JS)
-        print("crisis layout:", json.dumps(report))
+        await check_layout(cdp, "crisis")
         await cdp.shot(out / "screenshot-crisis.png")
-        # Rescue: reload with ?demo=1 so the one-click judge walkthrough flies the
-        # whole sequence over the live WebSocket, then capture the end state.
-        await cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/?demo=1")
-        await asyncio.sleep(2.5)
-        await cdp.js("document.fonts.ready.then(() => true)")
-        end = time.time() + 10
-        while time.time() < end and not await cdp.js("Boolean(window.heliosLoop && window.heliosLoop.demoRunning())"):
-            await asyncio.sleep(0.2)
-        started = time.time()
-        end = started + 240
-        while time.time() < end and await cdp.js("Boolean(window.heliosLoop && window.heliosLoop.demoRunning())"):
-            await asyncio.sleep(0.5)
-        print(f"demo walkthrough took {time.time() - started:.1f}s")
-        await asyncio.sleep(1.0)
-        report = await cdp.js(OVERFLOW_JS)
-        print("rescue layout:", json.dumps(report))
-        state = await cdp.js("window.heliosLoop.state().view && window.heliosLoop.state().view.craft.outcome")
-        print("outcome:", state)
-        if state != "splashdown":
-            raise RuntimeError(f"demo walkthrough ended with outcome {state!r}")
+
+        # 2. Scenario 01 rescue.
+        await fly_demo(cdp, base, 1, "splashdown")
+        await check_layout(cdp, "rescue")
         await cdp.shot(out / "screenshot-console.png")
+
+        # 3. Scenario 02 rescue, then file its debrief from the recovery banner.
+        await fly_demo(cdp, base, 2, "recovered")
+        await check_layout(cdp, "rcs recovered")
+        await cdp.js("document.querySelector('.crt-outcome-file').click()")
+        await cdp.wait_for("document.querySelectorAll('.tty-audit tr').length > 3")
+        await asyncio.sleep(0.5)
+        await check_layout(cdp, "debrief")
+        await cdp.shot(out / "screenshot-debrief.png")
+
+        await cdp.js("true")  # drain any trailing events
+        if cdp.errors:
+            raise RuntimeError("browser errors:\n  " + "\n  ".join(cdp.errors))
+        print("console errors: 0 · HTTP errors: 0")
 
 
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs"
     out.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="helios-shot-"))
-    port, cdp_port = free_port(), free_port()
-    env = {
-        **os.environ,
-        "HELIOS_DB_PATH": str(tmp / "helios.db"),
-        "LLM_PROVIDER": "mock",
-        "TWILIO_VALIDATE_SIGNATURE": "false",
-        "HELIOS_TIME_SCALE": "1",
-    }
-    server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "server.app:app", "--host", "127.0.0.1", "--port", str(port), "--workers", "1"],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    chrome = None
+    profile = Path(os.environ.get("HELIOS_SHOT_PROFILE") or tmp / "chrome")
+    base = os.environ.get("HELIOS_SHOT_URL", "").rstrip("/")
+    cdp_port = free_port()
+    server = chrome = None
     try:
-        wait_http(f"http://127.0.0.1:{port}/api/health")
+        if not base:
+            port = free_port()
+            base = f"http://127.0.0.1:{port}"
+            env = {
+                **os.environ,
+                "HELIOS_DB_PATH": str(tmp / "helios.db"),
+                "LLM_PROVIDER": "mock",
+                "TWILIO_VALIDATE_SIGNATURE": "false",
+                "HELIOS_TIME_SCALE": "1",
+            }
+            server = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "server.app:app", "--host", "127.0.0.1", "--port", str(port), "--workers", "1"],
+                cwd=ROOT,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        wait_http(f"{base}/api/health")
         chrome = subprocess.Popen(
             [
                 CHROME,
                 "--headless=new",
                 f"--remote-debugging-port={cdp_port}",
-                f"--user-data-dir={tmp / 'chrome'}",
+                f"--user-data-dir={profile}",
                 "--window-size=1280,800",
                 "--mute-audio",
                 "--hide-scrollbars",
@@ -191,7 +268,7 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
         wait_http(f"http://127.0.0.1:{cdp_port}/json/version")
-        asyncio.run(drive(port, cdp_port, out))
+        asyncio.run(drive(base, cdp_port, out))
     finally:
         for p in (chrome, server):
             if p and p.poll() is None:
@@ -200,6 +277,7 @@ def main() -> int:
                     p.wait(timeout=8)
                 except subprocess.TimeoutExpired:
                     p.kill()
+        shutil.rmtree(profile, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
     return 0
 

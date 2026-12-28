@@ -22,10 +22,12 @@ from fastapi import WebSocket
 
 from . import crew
 from .config import Settings
-from .crew import LOOPS, Segment, TurnPlan
+from .crew import LOOPS, Segment, TurnPlan, loops_for
 from .db import Store
 from .llm import DialogueEngine
-from .spacecraft import CODES, Spacecraft
+from .rcs import RcsSpacecraft
+from .scenarios import craft_from_dict, new_craft, parse_scenario
+from .spacecraft import CODES, Spacecraft, format_met
 
 log = logging.getLogger("helios.relay")
 
@@ -66,6 +68,16 @@ class AppContext:
 
 SendFn = Callable[[dict[str, Any]], Awaitable[None]]
 
+WIRE_KEYS = ("in", "out", "setup", "prompt", "interrupt", "dtmf", "text", "play", "language", "config", "end", "ttft_ms_sum", "ttft_count")
+
+
+def fresh_wire_stats() -> dict[str, float]:
+    return {k: 0 for k in WIRE_KEYS}
+
+
+def fresh_dsky(scenario: int) -> dict[str, Any]:
+    return {"prog": "00" if scenario == 2 else "64", "buffer": "", "comp_acty": False, "opr_err": False, "last": None}
+
 
 class FlightLoopSession:
     def __init__(self, ctx: AppContext, send: SendFn, http_base: str, transport: str = "relay") -> None:
@@ -76,7 +88,7 @@ class FlightLoopSession:
         self.session_id = ""
         self.caller_id = ""
         self.mode = "sim" if transport == "sim" else "pstn"
-        self.craft = Spacecraft()
+        self.craft: Spacecraft = new_craft(1)
         self.loop = 1
         self.prev_loop = 1
         self.tts_lang = "en-US"
@@ -85,7 +97,10 @@ class FlightLoopSession:
         self.claire_lang = "en-US"
         self.claire_contacts = 0
         self.learned: set[str] = set()
-        self.dsky = {"prog": "64", "buffer": "", "comp_acty": False, "opr_err": False, "last": None}
+        self.dsky = fresh_dsky(1)
+        self.wire_stats = fresh_wire_stats()
+        self.cut_pending = False  # an interrupt landed; a voice prompt turns it into a cut-in
+        self._prompt_at: float | None = None
         self.history: list[dict[str, Any]] = []
         self.last_agent: dict[str, Any] | None = None
         self.snap_next = False
@@ -108,8 +123,27 @@ class FlightLoopSession:
             log.debug("send failed: %s", exc)
         await self._wire("out", frame)
 
+    def _count_wire(self, direction: str, frame: dict[str, Any]) -> None:
+        stats, kind = self.wire_stats, str(frame.get("type"))
+        stats[direction] += 1
+        if kind in stats and kind not in ("in", "out"):
+            stats[kind] += 1
+        if direction == "in" and kind == "prompt" and frame.get("last", True) and str(frame.get("voicePrompt", "")).strip():
+            self._prompt_at = time.monotonic()
+        elif direction == "in" and kind == "interrupt":
+            self._prompt_at = None
+        elif direction == "out" and kind == "text" and frame.get("token") and self._prompt_at is not None:
+            stats["ttft_ms_sum"] += (time.monotonic() - self._prompt_at) * 1000
+            stats["ttft_count"] += 1
+            self._prompt_at = None
+
+    def _log(self, type_: str, payload: dict[str, Any]) -> None:
+        """Audit trail for the debrief, stamped with mission elapsed time."""
+        self.ctx.store.add_event(self.session_id, type_, {"met": format_met(self.craft.met), **payload})
+
     async def _wire(self, direction: str, frame: dict[str, Any]) -> None:
         if self.session_id:
+            self._count_wire(direction, frame)
             await self.ctx.hub.broadcast(self.session_id, {"type": "wire", "dir": direction, "frame": frame, "ts": time.time()})
 
     async def broadcast(self, frame: dict[str, Any]) -> None:
@@ -171,11 +205,13 @@ class FlightLoopSession:
             self.mode = "webrtc"
         else:
             self.mode = "pstn"
-        await self._wire("in", msg)
+        self.craft = new_craft(parse_scenario(params.get("scenario")))
+        self.dsky = fresh_dsky(self.craft.scenario)
         restored = self._restore()
+        await self._wire("in", msg)
         reconnect = msg.get("connectionType") == "reconnect" or restored
         if not reconnect:
-            self.returning = self.ctx.store.register_call(self.caller_id, sid)
+            self.returning = self._returning_view(self.ctx.store.register_call(self.caller_id, sid))
         old = self.ctx.sessions.get(sid)
         if old is not None and old is not self:
             old.stop()
@@ -184,12 +220,24 @@ class FlightLoopSession:
         await self.send_snapshot()
         self._start_ticker()
         if reconnect:
-            await self.say([Segment("EECOM. Loop restored, FLIGHT. Telemetry is live.")], 1)
+            await self.say([Segment(f"{loops_for(self.craft.scenario)[1].callsign}. Loop restored, FLIGHT. Telemetry is live.")], 1)
             return
         if self.mode == "sim":
-            await self.say([Segment(crew.greeting(self.returning))], 0, speaker="LOOP")
+            await self.say([Segment(crew.greeting(self.returning, self.craft.scenario))], 0, speaker="LOOP")
+        await self._open_crisis(self.returning)
+
+    async def _open_crisis(self, returning: dict[str, Any] | None = None) -> None:
         await self.play("master_alarm.wav")
-        await self.say([Segment(crew.opening_callout(self.craft.to_dict(), self.returning))], 1)
+        for loop, seg in crew.opening_lines(self.craft.to_dict(), returning):
+            await self.say([seg], loop)
+
+    def _returning_view(self, prior: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Note whether the caller's last shift flew this scenario ("same signature")."""
+        if not prior:
+            return prior
+        row = self.ctx.store.load_session(prior.get("last_session", ""))
+        flown = parse_scenario((row or {}).get("state", {}).get("craft", {}).get("scenario", 1))
+        return {**prior, "same_scenario": flown == self.craft.scenario}
 
     def _restore(self) -> bool:
         row = self.ctx.store.load_session(self.session_id)
@@ -197,7 +245,9 @@ class FlightLoopSession:
             return False
         st = row["state"]
         self.caller_id = row["caller_id"] or self.caller_id
-        self.craft = Spacecraft.from_dict(st.get("craft", {}))
+        self.craft = craft_from_dict(st.get("craft", {}))
+        self.dsky = fresh_dsky(self.craft.scenario)
+        self.wire_stats = {**fresh_wire_stats(), **st.get("wire", {})}
         self.loop = st.get("loop", 1)
         self.claire_rattled = st.get("claire_rattled", True)
         self.claire_lang = st.get("claire_lang", "en-US")
@@ -216,21 +266,27 @@ class FlightLoopSession:
             "claire_lang": self.claire_lang,
             "claire_contacts": self.claire_contacts,
             "learned": sorted(self.learned),
+            "wire": dict(self.wire_stats),
         }
 
     def persist(self) -> None:
         if self.session_id:
             self.ctx.store.save_session(self.session_id, self.caller_id, self.mode, self.state_blob(), self.craft.outcome)
 
+    def _dsky_prog(self) -> str:
+        if isinstance(self.craft, RcsSpacecraft):
+            return "41" if self.craft.aux_bank else self.dsky["prog"]  # P41: RCS thrusting
+        return "40" if self.craft.tei_executed else self.dsky["prog"]
+
     def view(self) -> dict[str, Any]:
-        loop = LOOPS[self.loop]
+        loop = loops_for(self.craft.scenario)[self.loop]
         return {
             "session": {"id": self.session_id, "mode": self.mode, "caller_id": self.caller_id, "provider": self.ctx.engine.provider},
             "craft": self.craft.to_dict(),
             "loop": self.loop,
             "loop_info": {"callsign": loop.callsign, "name": loop.name, "role": loop.role},
             "lang": self.tts_lang,
-            "dsky": dict(self.dsky, prog="40" if self.craft.tei_executed else self.dsky["prog"]),
+            "dsky": dict(self.dsky, prog=self._dsky_prog()),
             "claire": {"rattled": self.claire_rattled, "lang": self.claire_lang},
             "learned": sorted(self.learned),
             "returning": self.returning,
@@ -246,7 +302,8 @@ class FlightLoopSession:
     # ---------------------------------------------------------------- speech
     def _voice_for(self, loop: int) -> str:
         s = self.ctx.settings
-        return {1: s.voice_eecom, 2: s.voice_fido, 3: s.voice_capcom_en, 4: s.voice_agc}.get(loop, s.voice_eecom)
+        first = s.voice_gnc if self.craft.scenario == 2 else s.voice_eecom
+        return {1: first, 2: s.voice_fido, 3: s.voice_capcom_en, 4: s.voice_agc}.get(loop, first)
 
     async def _ensure_lang(self, lang: str) -> None:
         if lang != self.tts_lang:
@@ -300,7 +357,8 @@ class FlightLoopSession:
     def _record_agent(self, text: str, loop: int, lang: str, speaker: str | None) -> None:
         if not text:
             return
-        spk = speaker or (LOOPS[loop].speaker if loop in LOOPS else "LOOP")
+        roster = loops_for(self.craft.scenario)
+        spk = speaker or (roster[loop].speaker if loop in roster else "LOOP")
         entry = self.ctx.store.add_transcript(self.session_id, self.craft.to_dict()["met_str"], spk, loop, lang, "agent", text)
         self.history.append(entry)
         self.last_agent = entry
@@ -344,11 +402,15 @@ class FlightLoopSession:
             pass
 
     async def _handle_events(self, events: list[str]) -> None:
+        # A terminal event wins the whole batch; spawning a callout first would only get it cancelled.
+        if any(ev.startswith("los:") for ev in events):
+            self._spawn(self._loss_of_signal())
+            return
+        if any(ev.startswith("recovered:") for ev in events):
+            self._spawn(self._recovery())
+            return
         busy = self._turn is not None and not self._turn.done()
         for ev in events:
-            if ev.startswith("los:"):
-                self._spawn(self._loss_of_signal())
-                return
             seg = crew.caution_callout(ev, self.craft.to_dict())
             if seg and not busy:
                 self._spawn(self._callout(seg, 2 if ev.endswith("dv_margin") else 1))
@@ -366,10 +428,22 @@ class FlightLoopSession:
         await self.say([seg], 1)
         await self._close_mission(seg.text)
 
+    async def _recovery(self) -> None:
+        """Scenario 02 ends when the auxiliary bank has damped the roll, not on a keypress."""
+        self.persist()
+        await self.send_state()
+        lines = crew.recovery_lines(self.craft.to_dict(), self.claire_lang)
+        for loop, seg in lines:
+            if loop == 3:
+                await self.play("comm_beep.wav")
+            await self.say([seg], loop)
+        # Hang up only after both closing lines have had time to play.
+        await self._close_mission(" ".join(seg.text for _, seg in lines))
+
     async def _close_mission(self, last_text: str) -> None:
         debrief = self.craft.debrief()
         self.ctx.store.record_outcome(self.caller_id, self.craft.outcome, debrief)
-        self.ctx.store.add_event(self.session_id, "outcome", {"outcome": self.craft.outcome, "debrief": debrief})
+        self._log("outcome", {"outcome": self.craft.outcome, "label": self.craft.outcome_label(), "debrief": debrief})
         self.persist()
         await self.broadcast({"type": "outcome", "outcome": self.craft.outcome, "label": self.craft.outcome_label(), "debrief": debrief})
         await self.send_state()
@@ -398,7 +472,7 @@ class FlightLoopSession:
         self.persist()
         if not announce:
             return
-        if target == 3 and self.claire_contacts == 0:
+        if target == 3 and self.claire_contacts == 0 and self.craft.scenario == 1:
             await self._claire_first_contact()
             return
         if target == 3:
@@ -428,13 +502,22 @@ class FlightLoopSession:
         self._record_caller(text, "fr-FR" if french else "en-US")
         await self.broadcast({"type": "transcript", "entry": self.history[-1], "learned": sorted(self.learned)})
         snap, self.snap_next = self.snap_next, False
-        if self.craft.outcome != "active":
-            await self.say([Segment(f"Loop closed. {self.craft.debrief()}")], 1, speaker="LOOP")
-            return
+        cut, self.cut_pending = self.cut_pending, False
+        if cut:
+            self._log("voice_cut", {})  # the debrief tells spoken barge-ins from keypad interrupts
+        # The mission can end inside this turn's own clock advance: close it before anything else.
         if any(e.startswith("los:") for e in events):
             await self._loss_of_signal()
             return
-        target, rest = crew.parse_loop_switch(text)
+        if any(e.startswith("recovered:") for e in events):
+            await self._recovery()
+            return
+        if self.craft.outcome != "active":
+            await self.say([Segment(f"Loop closed. {self.craft.debrief()}")], 1, speaker="LOOP")
+            return
+        if cut and isinstance(self.craft, RcsSpacecraft) and self.craft.take_the_loop():
+            self._log("action", {"action": "cut_in"})
+        target, rest = crew.parse_loop_switch(text, self.craft.scenario)
         if target and target != self.loop:
             await self.switch_loop(target, announce=not rest)
             if not rest:
@@ -456,7 +539,29 @@ class FlightLoopSession:
         self.persist()
         await self.send_state()
 
+    def _plan_rcs(self, craft: RcsSpacecraft, text: str, french: bool, snap: bool) -> TurnPlan:
+        intent = crew.classify_rcs(self.loop, text)
+        actions: dict[str, Any] = {}
+        lang = "en-US"
+        if self.loop == 3:
+            self.claire_contacts = max(1, self.claire_contacts)
+            if crew.wants_english(text):
+                self.claire_lang = "en-US"
+            elif french or crew.wants_french(text):
+                self.claire_lang = "fr-FR"
+            lang = self.claire_lang
+        if intent == "isolate" and craft.isolate_manifold_c():
+            actions["isolated"] = True
+            self._log("action", {"action": "manifold_c"})
+        elif intent == "wrong_quad" and craft.jet_stuck:
+            actions["quad"] = crew.quad_named(text)
+            craft.wrong_manifold()
+            self._log("action", {"action": "wrong_manifold", "quad": actions["quad"]})
+        return TurnPlan(self.loop, intent, text, lang, craft.to_dict(), snap, actions=actions, returning=self.returning)
+
     def _plan(self, text: str, french: bool, snap: bool) -> TurnPlan:
+        if isinstance(self.craft, RcsSpacecraft):
+            return self._plan_rcs(self.craft, text, french, snap)
         craft_view = self.craft.to_dict()
         intent = crew.classify(self.loop, text, craft_view)
         actions: dict[str, Any] = {}
@@ -482,10 +587,14 @@ class FlightLoopSession:
             if intent == "rig":
                 actions["rigged"] = self.craft.rig_scrubber()
                 if actions["rigged"]:
+                    self._log("action", {"action": "lioh"})
                     actions.pop("calmed", None)
                     actions.pop("to_english", None)
             elif intent == "go":
+                had_go = self.craft.capcom_go
                 actions["go_poll"] = self.craft.capcom_confirm()
+                if actions["go_poll"] and not had_go:
+                    self._log("action", {"action": "capcom_go"})
                 actions.pop("calmed", None)
                 actions.pop("to_english", None)
             lang = self.claire_lang
@@ -507,6 +616,7 @@ class FlightLoopSession:
                 block.insert(0, e)
         if not block:
             return
+        self.cut_pending = True
         k = len(block) - 1
         needle = (heard or "").strip().lower()
         if needle:
@@ -515,11 +625,13 @@ class FlightLoopSession:
                     k = i
                     break
         changed: list[dict[str, Any]] = []
+        struck = 0
         for i, e in enumerate(block[k:]):
             full = e["text"]
             spoken, tail = crew.spoken_prefix(full, heard) if i == 0 else ("", full)
             if not tail:
                 continue
+            struck += len(tail)
             e["text"], e["rolled_back_tail"] = spoken, (tail + (" " + e.get("rolled_back_tail", "") if e.get("rolled_back_tail") else "")).strip()
             self.ctx.store.rollback_transcript(e["id"], spoken, e["rolled_back_tail"])
             changed.append(e)
@@ -527,10 +639,11 @@ class FlightLoopSession:
             return
         entry = changed[0]
         spoken, tail = entry["text"], entry["rolled_back_tail"]
-        self.ctx.store.add_event(
-            self.session_id,
+        self._log(
             "interrupt",
             {
+                "speaker": entry["speaker"],
+                "chars": struck,
                 "entry_id": entry["id"],
                 "utteranceUntilInterrupt": heard,
                 "durationUntilInterruptMs": duration_ms,
@@ -554,12 +667,17 @@ class FlightLoopSession:
     async def on_dtmf(self, digit: str) -> None:
         if len(digit) != 1 or digit not in "0123456789*#":
             return
+        self.cut_pending = False  # a keypress is not a voice order
         events = self.advance_clock()
         if any(e.startswith("los:") for e in events):
             self._spawn(self._loss_of_signal())
             return
+        if any(e.startswith("recovered:") for e in events):
+            self._spawn(self._recovery())
+            return
         if self.craft.outcome != "active":
             return
+        self._log("dtmf", {"digit": digit, "loop": self.loop})
         if self.loop != 4:
             if digit in "1234":
                 self._spawn(self.switch_loop(int(digit)))
@@ -584,6 +702,7 @@ class FlightLoopSession:
             self._spawn(self._execute(code))
             return
         if len(d["buffer"]) >= 4:
+            self._log("dsky", {"ok": False, "code": d["buffer"] + digit, "kind": "opr_err", "message": "OPR ERR · 5TH DIGIT"})
             d["buffer"] = ""
             d["opr_err"] = True
             self.craft.opr_errors += 1
@@ -599,7 +718,7 @@ class FlightLoopSession:
         d["comp_acty"] = False
         d["last"] = result
         d["opr_err"] = not result["ok"]
-        self.ctx.store.add_event(self.session_id, "dsky", result)
+        self._log("dsky", result)
         await self.broadcast({"type": "dsky", "result": result})
         await self.send_state()
         self.persist()
@@ -617,11 +736,13 @@ class FlightLoopSession:
             self._turn.cancel()
         if self._end_task and not self._end_task.done():
             self._end_task.cancel()
-        self.craft = Spacecraft()
+        self.craft = new_craft(self.craft.scenario)
         self.loop, self.prev_loop = 1, 1
         self.claire_rattled, self.claire_lang, self.claire_contacts = True, "en-US", 0
         self.learned = set()
-        self.dsky = {"prog": "64", "buffer": "", "comp_acty": False, "opr_err": False, "last": None}
+        self.dsky = fresh_dsky(self.craft.scenario)
+        self.wire_stats = fresh_wire_stats()
+        self.cut_pending = False
         self.last_agent = None
         self.snap_next = False
         self.ended = False
@@ -634,11 +755,7 @@ class FlightLoopSession:
         self.persist()
         await self.send_snapshot()
 
-        async def _restart() -> None:
-            await self.play("master_alarm.wav")
-            await self.say([Segment(crew.opening_callout(self.craft.to_dict()))], 1)
-
-        self._spawn(_restart())
+        self._spawn(self._open_crisis())
 
     def stop(self) -> None:
         for t in (self._turn, self._ticker, self._end_task):
@@ -658,4 +775,4 @@ def _chunks(text: str, size: int = 4) -> list[str]:
     return out
 
 
-__all__ = ["FlightLoopSession", "ConsoleHub", "AppContext", "CODES"]
+__all__ = ["FlightLoopSession", "ConsoleHub", "AppContext", "CODES", "LOOPS", "fresh_wire_stats"]

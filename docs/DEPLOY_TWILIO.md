@@ -34,6 +34,8 @@ Console → Phone Numbers → Manage → Active numbers → your number → **Vo
 
 ConversationRelay must be enabled on the account (Voice → Settings → ConversationRelay, and accept the AI/ML features addendum if prompted). Call the number. You will hear the welcome greeting, the master alarm, then EECOM.
 
+**Scenario 02 from a phone:** use `POST https://YOUR_HOST/twiml/voice?scenario=2` as the webhook (for example on a second number). GNC and FIDO answer instead of EECOM. The console's mission selector applies the same choice to **WEBRTC DIAL** and **RING**.
+
 ## 3. (Optional) Fly it from the browser over WebRTC
 
 1. Console → Voice → TwiML → TwiML Apps → **Create**. Voice Request URL: `POST https://YOUR_HOST/twiml/voice`.
@@ -60,7 +62,7 @@ curl -X POST https://YOUR_HOST/api/call/outbound \
 | Action | How |
 |---|---|
 | Switch loop | Press `1`–`4`, or say the callsign ("FIDO, FLIGHT…") |
-| Key a code | On loop 4: four digits, then `#`. `*` clears; `*` on an empty buffer returns to the previous loop |
+| Key a code | On loop 4: four digits, then `#`. `*` clears; `*` on an empty buffer returns to the previous loop. Scenario 02 uses `3741#` |
 | Barge in | Just talk over the speaker |
 | French | Answer Claire in French; say "English please" to switch back |
 

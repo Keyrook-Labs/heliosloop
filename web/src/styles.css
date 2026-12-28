@@ -90,9 +90,9 @@ input:focus-visible {
 
 .masthead {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 18px;
+  gap: 12px;
   padding: 0 12px;
   background: #1a1f1b;
   border-bottom: 2px solid var(--bezel);
@@ -101,8 +101,8 @@ input:focus-visible {
 
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  gap: 1px;
   white-space: nowrap;
 }
 
@@ -115,8 +115,8 @@ input:focus-visible {
 
 .brand-sub {
   color: var(--alu);
-  font-size: 13px;
-  letter-spacing: 0.02em;
+  font-size: 10px;
+  letter-spacing: 0.03em;
 }
 
 .status {
@@ -129,9 +129,10 @@ input:focus-visible {
   color: var(--alu);
 }
 
-.status-sid {
-  color: var(--alu-dim);
-  font-size: 10px;
+.status-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .led {
@@ -182,6 +183,69 @@ input:focus-visible {
 .mast-actions {
   display: flex;
   gap: 6px;
+}
+
+.mast-actions .btn {
+  padding: 0 9px;
+}
+
+/* Latching mission keys: the engaged scenario sits down and lights amber. */
+.mission-select {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: #0d100e;
+  border: 1px solid;
+  border-color: #070908 #2a302b #2a302b #070908;
+  border-radius: 3px;
+}
+
+.mkey {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  width: 92px;
+  height: 32px;
+  padding: 0 8px;
+  background: var(--key-face);
+  border: 1px solid;
+  border-color: var(--steel-hi) var(--bezel) var(--bezel) var(--steel-hi);
+  border-radius: 2px;
+  box-shadow: var(--keycap);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.mkey-num {
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+  color: var(--alu-dim);
+}
+
+.mkey-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--alu);
+}
+
+.mkey.on {
+  background: radial-gradient(ellipse 85% 120% at 50% 40%, #ffe07a 0%, #f2b705 52%, #c28e00 100%);
+  border-color: #7a5c00;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(122, 92, 0, 0.6);
+  transform: translateY(1px);
+}
+
+.mkey.on .mkey-num,
+.mkey.on .mkey-name {
+  color: var(--ink);
+}
+
+.btn-debrief.ready {
+  background: linear-gradient(to bottom, #ffd34d 0%, #f2b705 55%, #d9a204 100%);
+  border-color: #ffd34d #7a5c00 #7a5c00 #ffd34d;
+  color: var(--ink);
 }
 
 .btn {
@@ -306,6 +370,14 @@ input:focus-visible {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+.panel-label.caption-only > span:first-child {
+  display: none;
+}
+
+.panel-label.caption-only > .panel-label-right {
+  margin-left: auto;
 }
 
 .panel-label-right {
@@ -803,12 +875,12 @@ input:focus-visible {
   background: linear-gradient(to bottom, #3a3430 0%, #2f2a26 35%, #26221f 100%);
 }
 
+/* Grows to a second line for long interlock messages; the keypad gives up the height. */
 .dsky-msg {
-  height: 15px;
+  min-height: 15px;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   font-size: 9.5px;
+  line-height: 1.35;
   letter-spacing: 0.04em;
 }
 
@@ -1178,6 +1250,19 @@ input:focus-visible {
 .crt-outcome-debrief {
   font-size: 11px;
   color: var(--alu);
+}
+
+.crt-outcome-file {
+  margin-top: 4px;
+  padding: 3px 10px;
+  background: var(--amber);
+  border: 1px solid #7a5c00;
+  border-radius: 2px;
+  box-shadow: var(--keycap);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
 }
 
 .crt-outcome.bad {
@@ -1856,4 +1941,481 @@ input:focus-visible {
 .frame-json {
   color: var(--alu);
   word-break: break-all;
+}
+
+/* ------------------------------------------------- Scenario 02 · FDAI */
+.att .fdai-sky {
+  fill: #143020;
+}
+.att .fdai-ground {
+  fill: #070c09;
+}
+.att .fdai-horizon {
+  stroke: var(--phosphor);
+  stroke-width: 1.8;
+}
+.att .fdai-ladder {
+  stroke: var(--phosphor);
+  stroke-width: 1;
+}
+.att .fdai-meridian,
+.att .fdai-rim,
+.att .sm-hull,
+.att .sm-bell,
+.att .sm-aux {
+  fill: none;
+}
+.att .fdai-meridian {
+  stroke: var(--phosphor-low);
+}
+.att .fdai-rim {
+  stroke: var(--phosphor-mid);
+  stroke-width: 2;
+}
+.att .fdai-tick {
+  stroke: var(--phosphor-mid);
+  stroke-width: 1.2;
+}
+.att .fdai-index {
+  fill: var(--phosphor);
+}
+.att .fdai-bug {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 2.2;
+}
+.att .fdai text {
+  font-size: 7.5px;
+}
+.att .fdai-mark {
+  fill: var(--phosphor);
+}
+.att .rate-axis {
+  stroke: var(--phosphor-mid);
+  stroke-width: 1.2;
+}
+.att .rate-red {
+  stroke: var(--vermilion);
+  stroke-width: 3;
+}
+.att .rate-goal {
+  stroke: var(--phosphor);
+  stroke-width: 1.4;
+}
+.att .rate-needle {
+  fill: var(--phosphor);
+}
+.att .rate-needle.bad {
+  fill: var(--vermilion);
+}
+.att .sm-hull {
+  stroke: var(--phosphor);
+  stroke-width: 1.2;
+}
+.att .sm-bell {
+  stroke: var(--phosphor-mid);
+}
+.att .sm-aux {
+  stroke: var(--phosphor);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+.att .quad rect {
+  fill: var(--glass);
+  stroke: var(--phosphor-mid);
+  stroke-width: 1.2;
+}
+.att .quad path {
+  stroke: var(--phosphor-mid);
+  stroke-width: 1.2;
+}
+.att .quad text {
+  fill: var(--phosphor);
+  font-weight: 700;
+}
+.att .quad.stuck rect {
+  fill: #2a0e0b;
+  stroke: var(--vermilion);
+  stroke-width: 2;
+}
+.att .quad.stuck text {
+  fill: var(--vermilion);
+}
+.att .quad.isolated rect {
+  stroke: var(--amber);
+}
+.att .quad.isolated text {
+  fill: var(--amber);
+}
+.att .sm-note {
+  fill: var(--amber);
+}
+.att .plume path {
+  fill: none;
+  stroke: var(--vermilion);
+  stroke-width: 2;
+  stroke-dasharray: 6 3;
+}
+.att .plume text {
+  fill: var(--vermilion);
+  font-weight: 700;
+}
+.att .plume {
+  animation: alarm 0.5s steps(2, jump-none) infinite;
+}
+.att.xlink .fdai-rim {
+  stroke: var(--phosphor);
+  stroke-width: 3;
+}
+
+/* ------------------------------------------- flight director debrief */
+.debrief-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 8px;
+  background: rgba(5, 8, 6, 0.88);
+}
+
+.debrief-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 880px;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.debrief-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  background: var(--steel);
+  border: 1px solid var(--bezel);
+  border-radius: 3px;
+  box-shadow: inset 0 1px 0 #262d28;
+}
+
+.debrief-caption {
+  color: var(--alu);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+.debrief-note {
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--phosphor);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.debrief-actions .btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.debrief-sheet {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 26px 12px;
+  background-color: #f6f1e1;
+  background-image: var(--paper-grain);
+  border: 1px solid;
+  border-color: #6b6450 #d9d2bb #f7f3e6 #8a836c;
+  border-radius: 1px;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.4;
+  scrollbar-width: thin;
+  scrollbar-color: #b9b29b #f6f1e1;
+}
+
+.tty-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 7px;
+  border-bottom: 3px double var(--ink);
+}
+
+.tty-org,
+.tty-route {
+  margin: 0;
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+}
+
+.tty-head h1 {
+  margin: 3px 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.grade-stamp {
+  flex: none;
+  max-width: 240px;
+  padding: 5px 12px;
+  border: 3px double currentColor;
+  border-radius: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  transform: rotate(-3deg);
+}
+
+.grade-stamp small {
+  display: block;
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.grade-nominal {
+  color: #1e7a35;
+}
+.grade-marginal {
+  color: var(--amber-ink);
+}
+.grade-open {
+  color: var(--ink-soft);
+}
+.grade-abort {
+  color: #b5352a;
+}
+
+.tty-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+  margin: 7px 0 6px;
+}
+
+.tty-meta div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tty-meta div.wide {
+  grid-column: 1 / -1;
+}
+
+.tty-meta dt {
+  flex: none;
+  width: 80px;
+  color: var(--ink-soft);
+  letter-spacing: 0.08em;
+}
+
+.tty-meta dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+.tty-summary {
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #b4ad94;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.tty-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: 18px;
+}
+
+.debrief-sheet h2 {
+  margin: 9px 0 3px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--ink);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.debrief-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.debrief-sheet th {
+  padding: 0 4px 1px 0;
+  color: var(--ink-soft);
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-align: left;
+}
+
+.debrief-sheet td {
+  padding: 1px 6px 1px 0;
+  border-bottom: 1px dotted #c3bb9f;
+  vertical-align: top;
+}
+
+.tty-margins th:nth-child(2),
+.tty-margins th:nth-child(3),
+.tty-margins td:nth-child(2),
+.tty-margins td:nth-child(3) {
+  padding-right: 12px;
+  text-align: right;
+}
+
+.tty-margins tr.lv-caution td:last-child {
+  color: var(--amber-ink);
+  font-weight: 700;
+}
+
+.tty-margins tr.lv-warning td:last-child {
+  color: #b5352a;
+  font-weight: 700;
+}
+
+.tty-check tr.open td {
+  color: var(--ink-soft);
+}
+
+.tty-check td:nth-child(2),
+.tty-check td:nth-child(3) {
+  white-space: nowrap;
+}
+
+.tty-dtmf {
+  display: flex;
+  gap: 8px;
+  margin: 5px 0 0;
+}
+
+.tty-dtmf b {
+  flex: none;
+}
+
+.tty-audit td:nth-child(1) {
+  width: 72px;
+  white-space: nowrap;
+}
+
+.tty-audit td:nth-child(2) {
+  width: 58px;
+  font-weight: 700;
+}
+
+.tty-wire {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px 18px;
+  margin: 0;
+}
+
+.tty-wire div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px dotted #c3bb9f;
+  white-space: nowrap;
+}
+
+.tty-wire dt {
+  color: var(--ink-soft);
+}
+
+.tty-wire dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.tty-empty {
+  margin: 4px 0;
+  color: var(--ink-soft);
+}
+
+.tty-foot {
+  margin-top: 9px;
+  padding-top: 5px;
+  border-top: 3px double var(--ink);
+  font-size: 8.5px;
+  color: var(--ink-soft);
+}
+
+.tty-foot p {
+  margin: 0;
+}
+
+.tty-foot .tty-sign {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 7px;
+  color: var(--ink);
+  letter-spacing: 0.12em;
+}
+
+/* ------------------------------------------------------- A4 print copy */
+@page {
+  size: A4 portrait;
+  margin: 11mm;
+}
+
+@media print {
+  /* The page asks for a dark color scheme, which Chrome would paint into the paper margins. */
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+    background: #ffffff;
+  }
+
+  body:has(.debrief-overlay) #root {
+    display: none;
+  }
+
+  .debrief-overlay {
+    position: static;
+    display: block;
+    padding: 0;
+    background: none;
+  }
+
+  .debrief-frame {
+    display: block;
+    width: auto;
+    max-height: none;
+  }
+
+  .debrief-actions {
+    display: none;
+  }
+
+  .debrief-sheet {
+    zoom: 1.14;
+    overflow: visible;
+    padding: 0;
+    background: #ffffff;
+    border: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .debrief-sheet tr,
+  .tty-head,
+  .tty-foot {
+    break-inside: avoid;
+  }
 }

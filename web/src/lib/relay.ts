@@ -57,6 +57,8 @@ export class SimRelay {
     private cb: SimCallbacks,
     private voice: OsVoice,
     private playCue: CuePlayer = defaultCuePlayer,
+    /** Extra ConversationRelay custom parameters, e.g. { scenario: "2" }. */
+    private params: Record<string, string> = {},
   ) {}
 
   connect(): void {
@@ -73,7 +75,7 @@ export class SimRelay {
         to: "helios-loop",
         callType: "SIM",
         direction: "inbound",
-        customParameters: { callerId: this.callerId, simulator: "true" },
+        customParameters: { callerId: this.callerId, simulator: "true", ...this.params },
       });
     };
     ws.onmessage = (ev) => {

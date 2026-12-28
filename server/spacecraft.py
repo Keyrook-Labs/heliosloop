@@ -1,5 +1,6 @@
-"""Deterministic Helios-4 spacecraft physics engine.
+"""Deterministic Helios-4 spacecraft physics engine (Scenario 01, Cryo O2 bus drop).
 
+``Spacecraft`` is also the base class for other scenarios (see ``rcs.py``).
 Pure Python, no I/O. Every mutation goes through ``advance(dt)`` (time-based
 drift) or a command method (``execute_code``, ``rig_scrubber``,
 ``capcom_confirm``). Integration runs in fixed 0.5 s sub-steps so identical
@@ -9,7 +10,7 @@ time.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 MET_START = 104 * 3600 + 12 * 60 + 8  # MET 104:12:08
 STEP = 0.5
@@ -34,6 +35,16 @@ BUS_REDLINE = 21.0
 CO2_REDLINE = 15.0
 DV_REDLINE = 0.0
 TEI_DV_REQUIRED = 38.4  # m/s consumed by the free-return TEI burn
+
+# Margins reported on the flight director debrief. They never decide the outcome here.
+O2_PSI_PER_PERCENT = 20.0  # venting tank: pressure tracks remaining quantity
+CABIN_COOL_POWERED = 0.01  # degF per s while the sagging bus still feeds the heaters
+CABIN_COOL_SHED = 0.025  # degF per s once the heater load is shed
+ROLL_VENTING = 0.4  # deg/s of vent torque the autopilot cannot fully null
+ROLL_TRIMMED = 0.1
+PROP_TRIM_RATE = 0.01  # % per s of RCS propellant spent countering the vent
+
+SUCCESS_OUTCOMES = ("splashdown", "recovered")
 
 # (caution, warning) thresholds. For O2/bus/dv lower is worse; for CO2 higher is worse.
 THRESHOLDS = {
@@ -81,11 +92,22 @@ class DskyResult:
 
 @dataclass
 class Spacecraft:
+    # Channels with caution/warning levels and sparkline history.
+    CHANNELS: ClassVar[tuple[str, ...]] = tuple(THRESHOLDS)
+    CODES: ClassVar[dict[str, dict[str, str]]] = CODES
+    # completed_at keys for ledger steps 01-03, so the debrief can time-stamp the checklist.
+    STEP_KEYS: ClassVar[tuple[str, str, str]] = ("2102", "2508", "3742")
+
+    scenario: int = 1
     met: float = float(MET_START)
     o2: float = 41.6
     bus_b: float = 26.1
     co2: float = 7.4
     dv_margin: float = 58.0
+    cabin_temp: float = 70.0
+    roll_rate: float = ROLL_VENTING
+    rcs_prop: float = 68.0
+    initial: dict[str, float] = field(default_factory=dict)
     stress: int = 4
     cryo_isolated: bool = False
     bus_shed: bool = False
@@ -103,7 +125,27 @@ class Spacecraft:
 
     def __post_init__(self) -> None:
         if not self.history:
-            self.history = {k: [round(getattr(self, k), 2)] for k in THRESHOLDS}
+            self.history = {k: [round(getattr(self, k), 2)] for k in self.CHANNELS}
+        if not self.initial:
+            self.initial = self.margins()
+
+    @property
+    def o2_psi(self) -> float:
+        return self.o2 * O2_PSI_PER_PERCENT
+
+    def margins(self) -> dict[str, float]:
+        """Margins the debrief compares start to finish: five common ones, then this scenario's own."""
+        return {
+            "o2_psi": round(self.o2_psi, 1),
+            "bus_b": round(self.bus_b, 2),
+            "cabin_temp": round(self.cabin_temp, 1),
+            "roll_rate": round(self.roll_rate, 2),
+            "rcs_prop": round(self.rcs_prop, 1),
+            **self._own_margins(),
+        }
+
+    def _own_margins(self) -> dict[str, float]:
+        return {"co2": round(self.co2, 2), "dv_margin": round(self.dv_margin, 1)}
 
     # ----------------------------------------------------------------- rates
     @property
@@ -134,7 +176,7 @@ class Spacecraft:
     def master_alarm(self) -> bool:
         if self.outcome == "los":
             return True
-        if self.outcome == "splashdown":
+        if self.outcome in SUCCESS_OUTCOMES:
             return False
         return (not self.alarm_ack) or any(v == "warning" for v in self.levels().values())
 
@@ -152,12 +194,7 @@ class Spacecraft:
             h = min(STEP, remaining)
             remaining -= h
             self.met += h
-            self.o2 = max(0.0, self.o2 + self.o2_rate * h)
-            self.bus_b = min(BUS_NOMINAL, self.bus_b + self.bus_rate * h)
-            self.co2 += self.co2_rate * h
-            if self.scrubber_rigged:
-                self.co2 = max(CO2_FLOOR, self.co2)
-            self.dv_margin = max(0.0, self.dv_margin + self.dv_rate * h)
+            self._step(h)
             self.sample_acc += h
             if self.sample_acc >= SAMPLE_EVERY:
                 self.sample_acc -= SAMPLE_EVERY
@@ -166,10 +203,29 @@ class Spacecraft:
             los = self._check_redlines()
             if los:
                 events.append(f"los:{los}")
+            else:
+                events.extend(self._check_recovery())
         return events
 
+    def _step(self, h: float) -> None:
+        """Integrate one fixed sub-step of this scenario's physics."""
+        self.o2 = max(0.0, self.o2 + self.o2_rate * h)
+        self.bus_b = min(BUS_NOMINAL, self.bus_b + self.bus_rate * h)
+        self.co2 += self.co2_rate * h
+        if self.scrubber_rigged:
+            self.co2 = max(CO2_FLOOR, self.co2)
+        self.dv_margin = max(0.0, self.dv_margin + self.dv_rate * h)
+        self.cabin_temp -= (CABIN_COOL_SHED if self.bus_shed else CABIN_COOL_POWERED) * h
+        self.roll_rate = ROLL_TRIMMED if self.cryo_isolated else ROLL_VENTING
+        if not self.cryo_isolated:
+            self.rcs_prop = max(0.0, self.rcs_prop - PROP_TRIM_RATE * h)
+
+    def _check_recovery(self) -> list[str]:
+        """Scenarios that finish on their own (rates damping out) report it here."""
+        return []
+
     def _sample(self) -> None:
-        for k in THRESHOLDS:
+        for k in self.CHANNELS:
             series = self.history.setdefault(k, [])
             series.append(round(getattr(self, k), 2))
             if len(series) > HISTORY_LEN:
@@ -203,17 +259,23 @@ class Spacecraft:
         return reason
 
     # -------------------------------------------------------------- commands
-    def execute_code(self, code: str) -> DskyResult:
-        code = (code or "").strip()
+    def _screen_code(self, code: str) -> DskyResult | None:
+        """Reject keypad input no procedure in this scenario can accept."""
         if self.outcome != "active":
             return DskyResult(False, code, "complete", message="MISSION CLOSED")
-        spec = CODES.get(code)
-        if spec is None:
-            self.opr_errors += 1
-            self.stress = min(10, self.stress + 1)
-            msg = "OPR ERR · INCOMPLETE VERB/NOUN" if len(code) != 4 or not code.isdigit() else "OPR ERR · VERB/NOUN NOT RECOGNIZED"
-            return DskyResult(False, code, "opr_err", message=msg)
-        label = spec["label"]
+        if code in self.CODES:
+            return None
+        self.opr_errors += 1
+        self.stress = min(10, self.stress + 1)
+        msg = "OPR ERR · INCOMPLETE VERB/NOUN" if len(code) != 4 or not code.isdigit() else "OPR ERR · VERB/NOUN NOT RECOGNIZED"
+        return DskyResult(False, code, "opr_err", message=msg)
+
+    def execute_code(self, code: str) -> DskyResult:
+        code = (code or "").strip()
+        rejected = self._screen_code(code)
+        if rejected:
+            return rejected
+        label = self.CODES[code]["label"]
         if code == "2102":
             if self.cryo_isolated:
                 return DskyResult(True, code, "already", label, "CRYO-2 VALVE ALREADY CLOSED")
@@ -243,6 +305,7 @@ class Spacecraft:
         if self.dv_margin < 1.0:
             return DskyResult(False, code, "interlock", label, "PROG ALARM · DELTA-V MARGIN EXHAUSTED", ["DV MARGIN"])
         self.tei_executed = True
+        self.roll_rate = ROLL_TRIMMED
         self.alarm_ack = True
         self.completed_at["3742"] = self.met
         self.outcome = "splashdown"
@@ -254,12 +317,15 @@ class Spacecraft:
         if self.scrubber_rigged or self.outcome != "active":
             return False
         self.scrubber_rigged = True
+        self.completed_at["lioh"] = self.met
         self.stress = max(0, self.stress - 1)
         return True
 
     def capcom_confirm(self) -> bool:
         """CAPCOM polls the crew for a GO on the TEI burn; needs breathable air first."""
         if self.scrubber_rigged and self.outcome == "active":
+            if not self.capcom_go:
+                self.completed_at["capcom_go"] = self.met
             self.capcom_go = True
         return self.capcom_go
 
@@ -317,24 +383,26 @@ class Spacecraft:
         open_items = [s["title"] for s in self.ledger() if s["status"] != "done"]
         return f"Shift ended at MET {met} with {', '.join(open_items) or 'no items'} still open."
 
+    def rates(self) -> dict[str, float]:
+        return {"o2": self.o2_rate, "bus_b": self.bus_rate, "co2": self.co2_rate, "dv_margin": self.dv_rate}
+
+    def redlines(self) -> dict[str, float]:
+        return {"o2": O2_REDLINE, "bus_b": BUS_REDLINE, "co2": CO2_REDLINE, "dv_margin": DV_REDLINE}
+
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d.update(
             met_str=format_met(self.met),
+            o2_psi=round(self.o2_psi, 1),
             levels=self.levels(),
             master_alarm=self.master_alarm,
             trajectory=self.trajectory,
-            rates={
-                "o2": round(self.o2_rate, 4),
-                "bus_b": round(self.bus_rate, 4),
-                "co2": round(self.co2_rate, 4),
-                "dv_margin": round(self.dv_rate, 4),
-            },
+            rates={k: round(v, 4) for k, v in self.rates().items()},
             ledger=self.ledger(),
             outcome_label=self.outcome_label(),
-            redlines={"o2": O2_REDLINE, "bus_b": BUS_REDLINE, "co2": CO2_REDLINE, "dv_margin": DV_REDLINE},
+            redlines=self.redlines(),
         )
-        for k in ("o2", "bus_b", "co2", "dv_margin"):
+        for k in (*self.CHANNELS, "cabin_temp", "roll_rate", "rcs_prop"):
             d[k] = round(d[k], 3)
         return d
 

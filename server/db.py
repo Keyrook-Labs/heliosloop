@@ -181,7 +181,7 @@ class Store:
         with self._lock:
             row = self._conn.execute("SELECT best_outcome FROM callers WHERE caller_id=?", (caller_id,)).fetchone()
             best = row["best_outcome"] if row else ""
-            if outcome == "splashdown" or not best:
+            if outcome in ("splashdown", "recovered") or not best:
                 best = outcome
             self._conn.execute(
                 """INSERT INTO callers (caller_id, calls, last_outcome, best_outcome, debrief, updated_at)

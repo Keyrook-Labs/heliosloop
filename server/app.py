@@ -18,13 +18,14 @@ from fastapi.staticfiles import StaticFiles
 from . import crew
 from .config import Settings
 from .db import Store
+from .debrief import build_debrief
 from .llm import DialogueEngine
-from .relay import AppContext, ConsoleHub, FlightLoopSession
-from .spacecraft import Spacecraft
+from .relay import AppContext, ConsoleHub, FlightLoopSession, fresh_wire_stats
+from .scenarios import craft_from_dict, new_craft, parse_scenario
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "1.0.0"
+VERSION = "1.3.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:
@@ -121,7 +122,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         caller = params.get("From") or params.get("Caller") or "anonymous"
         prior = store.get_caller(caller)
         returning = prior if prior and prior.get("calls", 0) >= 1 and prior.get("debrief") else None
-        xml = build_twiml(settings, _http_base(settings, request), crew.greeting(returning), caller)
+        # Scenario 02 from a phone: point the number at /twiml/voice?scenario=2 (WebRTC dial passes it as a param).
+        scenario = parse_scenario(params.get("scenario") or request.query_params.get("scenario", ""))
+        xml = build_twiml(settings, _http_base(settings, request), crew.greeting(returning, scenario), caller, scenario)
         return Response(content=xml, media_type="application/xml")
 
     @app.post("/twiml/after")
@@ -160,12 +163,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.outbound_enabled:
             return JSONResponse({"error": "Twilio credentials not configured"}, status_code=503)
         base = _http_base(settings, request)
+        query = "?scenario=2" if parse_scenario((body or {}).get("scenario")) == 2 else ""
 
         def _dial() -> str:
             from twilio.rest import Client
 
             client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
-            call = client.calls.create(to=to, from_=settings.twilio_phone_number, url=f"{base}/twiml/voice")
+            call = client.calls.create(to=to, from_=settings.twilio_phone_number, url=f"{base}/twiml/voice{query}")
             return call.sid
 
         try:
@@ -185,7 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = store.load_session(session_id)
         if not row:
             raise HTTPException(404, "unknown session")
-        craft = Spacecraft.from_dict(row["state"].get("craft", {}))
+        craft = craft_from_dict(row["state"].get("craft", {}))
         return {
             "session": {"id": session_id, "mode": row["mode"], "caller_id": row["caller_id"]},
             "craft": craft.to_dict(),
@@ -193,6 +197,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "transcript": store.transcript(session_id),
             "live": False,
         }
+
+    @app.get("/api/sessions/{session_id}/debrief")
+    async def get_debrief(session_id: str, request: Request) -> dict[str, Any]:
+        if session_needs_key(session_id) and not console_key_ok(request.headers, []):
+            raise HTTPException(401, "console key required")
+        live = ctx.sessions.get(session_id)
+        if live:
+            craft, transport, wire = live.craft, live.mode, live.wire_stats
+        else:
+            row = store.load_session(session_id)
+            if not row:
+                raise HTTPException(404, "unknown session")
+            craft = craft_from_dict(row["state"].get("craft", {}))
+            transport, wire = row["mode"], {**fresh_wire_stats(), **row["state"].get("wire", {})}
+        return build_debrief(session_id=session_id, transport=transport, craft=craft, events=store.events(session_id), wire=wire)
 
     @app.post("/api/sessions/{session_id}/reset")
     async def reset_session(session_id: str, request: Request) -> dict[str, Any]:
@@ -205,11 +224,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = store.load_session(session_id)
         if not row:
             raise HTTPException(404, "unknown session")
-        state = {**row["state"], "craft": asdict(Spacecraft())}
-        state.update(loop=1, claire_rattled=True, claire_lang="en-US", claire_contacts=0, learned=[])
+        craft = new_craft(row["state"].get("craft", {}).get("scenario", 1))
+        state = {**row["state"], "craft": asdict(craft)}
+        state.update(loop=1, claire_rattled=True, claire_lang="en-US", claire_contacts=0, learned=[], wire=fresh_wire_stats())
         store.save_session(session_id, row["caller_id"], row["mode"], state, "active")
         store.add_event(session_id, "reset", {})
-        return {"ok": True, "live": False, "craft": Spacecraft().to_dict()}
+        return {"ok": True, "live": False, "craft": craft.to_dict()}
 
     # ----------------------------------------------------------- websockets
     async def run_relay(ws: WebSocket, transport: str) -> None:

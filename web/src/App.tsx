@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { DebriefModal } from "./components/DebriefModal";
 import { Dsky } from "./components/Dsky";
 import { FlightStrip } from "./components/FlightStrip";
+import { MissionSelector } from "./components/MissionSelector";
 import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { TelemetryCRT } from "./components/TelemetryCRT";
 import { crossLink, linkReadout, transcriptMarks, type Focus } from "./lib/crosslink";
-import { DEMO_RESCUE, demoRequested, runDemo } from "./lib/demo";
+import { blankDebrief, copyText, fetchDebrief, teletype, type Debrief } from "./lib/debrief";
+import { demoScenario, demoSteps, runDemo } from "./lib/demo";
 import { dskyGuide } from "./lib/dsky";
 import { isDtmfKey, keyFromKeyboard, playDtmf } from "./lib/dtmf";
 import { Foley } from "./lib/foley";
 import { ConsoleFeed, SimRelay, wsBase, type SpeechState } from "./lib/relay";
+import { initialScenario, loopCues, scenarioOf, type Cue } from "./lib/scenarios";
 import { ScopeDriver } from "./lib/scope";
+import { selectable } from "./lib/selectable";
 import { OsVoice } from "./lib/speech";
 import { initialConsole, reduceConsole, type ConsoleState } from "./lib/state";
 import { hmacBadge } from "./lib/telemetry";
 import { E164, ringPhone, startWebRtcCall, type VoiceCall } from "./lib/twilioVoice";
-import { INITIAL_CRAFT, LOOPS, type Craft, type View } from "./lib/types";
+import type { ScenarioId, View } from "./lib/types";
 
 type Mode = "idle" | "sim" | "twilio";
 type LinkStatus = "idle" | "connecting" | "live" | "closed" | "denied";
@@ -25,46 +31,6 @@ interface Health {
   model: string;
   twilio: { phone_number: string; webrtc: boolean; outbound: boolean; validate_signature: boolean };
   console_key_required: boolean;
-}
-
-interface Cue {
-  label: string;
-  say?: string;
-  keys?: string;
-}
-
-const VOICE_CUES: Record<number, Cue[]> = {
-  1: [
-    { label: "EECOM, give me status.", say: "EECOM, FLIGHT. Give me status." },
-    { label: "EECOM, what do I do?", say: "EECOM, what do I do?" },
-  ],
-  2: [
-    { label: "FIDO, give me the burn.", say: "FIDO, give me the burn." },
-    { label: "FIDO, delta-V margin?", say: "FIDO, what's my delta-V margin?" },
-  ],
-  3: [
-    { label: "Claire, respire. Construis l'adaptateur.", say: "Claire, respire. Construis l'adaptateur pour les cartouches." },
-    { label: "Helios, are you GO for TEI?", say: "Helios, are you go for TEI?" },
-  ],
-};
-
-const LOOP_VOICE: Record<number, string> = {
-  1: "en-US-Neural2-F",
-  2: "en-US-Neural2-D",
-  3: "en-US-Neural2-C ↔ fr-FR-Neural2-A",
-  4: "en-US-Neural2-A",
-};
-
-function agcCues(c: Craft): Cue[] {
-  const order: [string, string, boolean][] = [
-    ["2102", "V21 N02 · ISOLATE CRYO-2", c.cryo_isolated],
-    ["2508", "V25 N08 · SHED BUS-B", c.bus_shed],
-    ["3742", "V37 N42 · TEI BURN", c.tei_executed],
-  ];
-  return order
-    .filter(([, , done]) => !done)
-    .slice(0, 2)
-    .map(([code, label]) => ({ label: `KEY ${label} · PRO`, keys: `${code}#` }));
 }
 
 function hex(n: number): string {
@@ -85,6 +51,8 @@ function callerId(): string {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Characters that fit beside the HANDSET TRANSPORT legend at 1280 px. */
+const CAPTION_FITS = 34;
 
 export default function App() {
   const [cs, dispatch] = useReducer(reduceConsole, initialConsole);
@@ -104,6 +72,14 @@ export default function App() {
   const [demo, setDemo] = useState("");
   const [pressedKey, setPressedKey] = useState("");
   const [focus, setFocus] = useState<Focus | null>(null);
+  const [scenario, setScenario] = useState<ScenarioId>(() => initialScenario(location.search));
+  const [debriefOpen, setDebriefOpen] = useState(false);
+  const [record, setRecord] = useState<Debrief | null>(null);
+  const [debriefError, setDebriefError] = useState("");
+  const [debriefNote, setDebriefNote] = useState("");
+  const scenarioRef = useRef<ScenarioId>(scenario);
+  const debriefRef = useRef(false);
+  const speechRef = useRef<SpeechState | null>(null);
   const pressTimer = useRef<number>(0);
   const demoRunning = demo !== "" && !demo.startsWith("DEMO COMPLETE");
 
@@ -123,9 +99,12 @@ export default function App() {
   const consoleKey = useMemo(() => new URLSearchParams(location.search).get("key") ?? localStorage.getItem("helios.consoleKey") ?? "", []);
 
   csRef.current = cs;
+  speechRef.current = speech;
+  debriefRef.current = debriefOpen;
   const view: View | null = cs.view;
-  const craft = view?.craft ?? INITIAL_CRAFT;
+  const craft = view?.craft ?? scenarioOf(scenario).initial;
   const loop = view?.loop ?? 1;
+  const mission = scenarioOf(craft.scenario);
 
   useEffect(() => {
     fetch("/api/health")
@@ -188,9 +167,11 @@ export default function App() {
     setQueued([]);
   }, []);
 
-  const openFlightLoop = useCallback(() => {
+  const openFlightLoop = useCallback((s: ScenarioId = scenarioRef.current) => {
     closeAll();
     setFocus(null);
+    scenarioRef.current = s;
+    setScenario(s);
     const sid = `SIM-${hex(12)}`;
     modeRef.current = "sim";
     setMode("sim");
@@ -208,6 +189,8 @@ export default function App() {
         onQueue: setQueued,
       },
       voice,
+      undefined,
+      s === 2 ? { scenario: "2" } : {},
     );
     relayRef.current = relay;
     let started = false;
@@ -290,7 +273,7 @@ export default function App() {
         else setNotice("LOOP KEYS ROUTE TO YOUR PHONE: PRESS 1–4 ON THE CALL");
         return;
       }
-      const def = LOOPS.find((l) => l.n === n)!;
+      const def = scenarioOf(csRef.current.view?.craft.scenario ?? scenarioRef.current).loops.find((l) => l.n === n)!;
       sayOnLoop(`${def.callsign}, FLIGHT.`);
     },
     [sayOnLoop],
@@ -365,7 +348,7 @@ export default function App() {
       return;
     }
     try {
-      callRef.current = await startWebRtcCall(setCallState);
+      callRef.current = await startWebRtcCall(setCallState, scenarioRef.current);
     } catch (e) {
       setNotice(String((e as Error).message));
     }
@@ -374,16 +357,57 @@ export default function App() {
   const ring = useCallback(async () => {
     if (!E164.test(ringTo)) return setNotice("ENTER E.164, E.G. +14155550100");
     try {
-      await ringPhone(ringTo, consoleKey);
+      await ringPhone(ringTo, consoleKey, scenarioRef.current);
       setNotice(`RINGING ${ringTo}`);
     } catch (e) {
       setNotice(String((e as Error).message).toUpperCase());
     }
   }, [ringTo, consoleKey]);
 
+  const openDebrief = useCallback(() => {
+    setRecord(null);
+    setDebriefError("");
+    setDebriefNote("");
+    setDebriefOpen(true);
+  }, []);
+  const closeDebrief = useCallback(() => setDebriefOpen(false), []);
+
+  // The sheet follows the mission while it is open: new traffic or an outcome refetches it.
+  const sessionId = view?.session.id ?? "";
+  useEffect(() => {
+    if (!debriefOpen) return;
+    if (!sessionId) {
+      setRecord(blankDebrief(scenarioOf(scenario).initial));
+      return;
+    }
+    let stale = false;
+    fetchDebrief(sessionId, consoleKey)
+      .then((r) => {
+        if (stale) return;
+        setRecord(r);
+        setDebriefError("");
+      })
+      .catch((e) => !stale && setDebriefError(String((e as Error).message)));
+    return () => {
+      stale = true;
+    };
+  }, [debriefOpen, sessionId, scenario, craft.outcome, cs.entries.length, consoleKey]);
+
+  const copyLog = useCallback(async () => {
+    if (!record) return;
+    const text = teletype(record);
+    const ok = await copyText(text);
+    setDebriefNote(ok ? `COPIED ${text.split("\n").length} LINES` : "CLIPBOARD BLOCKED · USE PRINT");
+  }, [record]);
+
   // Physical keyboard drives the DSKY keypad when not typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (debriefRef.current) {
+        // The sheet is modal: Esc closes it and no keystroke reaches the AGC.
+        if (e.key === "Escape") closeDebrief();
+        return;
+      }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey) return;
       const k = keyFromKeyboard(e.key);
@@ -394,7 +418,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pressKey]);
+  }, [pressKey, closeDebrief]);
 
   // Loop relay clack whenever the active comm loop changes (key, voice or DTMF).
   const lastLoop = useRef(loop);
@@ -409,8 +433,23 @@ export default function App() {
     setDemo("");
   }, []);
 
-  const runRescueDemo = useCallback(async () => {
+  const selectScenario = useCallback(
+    (s: ScenarioId) => {
+      if (s === (csRef.current.view?.craft.scenario ?? scenarioRef.current) && s === scenarioRef.current) return;
+      stopDemo();
+      setFocus(null);
+      scenarioRef.current = s;
+      setScenario(s);
+      // A simulator loop restarts in the new mission; a phone call keeps flying its own.
+      if (modeRef.current === "sim") openFlightLoop(s);
+      else if (modeRef.current === "twilio") setNotice(`NEXT CALL FLIES SCENARIO 0${s}`);
+    },
+    [stopDemo, openFlightLoop],
+  );
+
+  const runRescueDemo = useCallback(async (which: ScenarioId = csRef.current.view?.craft.scenario ?? scenarioRef.current) => {
     if (demoRef.current) return stopDemo();
+    setDebriefOpen(false);
     const token = { cancelled: false };
     demoRef.current = token;
     const quiet = async (quietMs: number) => {
@@ -424,10 +463,16 @@ export default function App() {
         await sleep(100);
       }
     };
+    const until = async (done: () => boolean, timeoutMs: number) => {
+      const end = performance.now() + timeoutMs;
+      while (!token.cancelled && !done() && performance.now() < end) await sleep(60);
+    };
     const ok = await runDemo(
-      DEMO_RESCUE,
+      demoSteps(which),
       {
-        open: openFlightLoop,
+        open: () => openFlightLoop(which),
+        hear: (match, chars) => until(() => Boolean(speechRef.current?.text.includes(match) && speechRef.current.revealed.length >= chars), 40000),
+        settle: () => until(() => (csRef.current.view?.craft.outcome ?? "active") !== "active", 60000),
         setPace: (cps) => {
           if (relayRef.current) relayRef.current.cps = cps;
         },
@@ -453,10 +498,11 @@ export default function App() {
     }
   }, [openFlightLoop, cutIn, sayOnLoop, pressKey, stopDemo]);
 
-  // ?demo=1 runs the rescue walkthrough once on load.
+  // ?demo=1 or ?demo=2 runs that scenario's walkthrough once on load.
   useEffect(() => {
-    if (!demoRequested(location.search)) return;
-    const t = window.setTimeout(() => void runRescueDemo(), 900);
+    const which = demoScenario(location.search);
+    if (!which) return;
+    const t = window.setTimeout(() => void runRescueDemo(which), 900);
     return () => window.clearTimeout(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -479,10 +525,12 @@ export default function App() {
       busy: () => Boolean(relayRef.current?.busy),
       demo: runRescueDemo,
       demoRunning: () => demoRef.current !== null,
+      scenario: selectScenario,
+      debrief: openDebrief,
       foley: () => ({ unlocked: foley.isUnlocked, muted: foley.muted }),
       state: () => csRef.current,
     };
-  }, [openFlightLoop, sayOnLoop, pressKey, cutIn, runRescueDemo, foley]);
+  }, [openFlightLoop, sayOnLoop, pressKey, cutIn, runRescueDemo, selectScenario, openDebrief, foley]);
 
   useEffect(() => () => closeAll(), [closeAll]);
 
@@ -515,8 +563,10 @@ export default function App() {
     }
   }
 
-  const cues = loop === 4 ? agcCues(craft) : (VOICE_CUES[loop] ?? []);
-  const loopInfo = LOOPS.find((l) => l.n === loop)!;
+  const caption = notice || (listening ? "MIC HOT · RELEASE TO SEND" : demo);
+  const cues = loopCues(loop, craft);
+  const loopInfo = mission.loops.find((l) => l.n === loop)!;
+  const filed = view !== null && craft.outcome !== "active";
   const provider = (view?.session.provider ?? health?.provider ?? "mock").toUpperCase();
   const xlink = focus ? crossLink(focus, craft) : null;
   const marks = xlink ? transcriptMarks(xlink, cs.entries) : [];
@@ -528,12 +578,14 @@ export default function App() {
       <header className="masthead">
         <div className="brand">
           <span className="brand-mark">HELIOS LOOP</span>
-          <span className="brand-sub">· Flight Director Voice Console</span>
+          <span className="brand-sub">Flight Director Voice Console</span>
         </div>
+        <MissionSelector selected={craft.scenario} onSelect={selectScenario} />
         <div className="status">
           <span className={`led ${ledClass}`} aria-hidden="true" />
-          <span className="status-text mono">{ledText}</span>
-          {view && <span className="status-sid mono">{view.session.id.slice(0, 18)}</span>}
+          <span className="status-text mono" title={view?.session.id}>
+            {ledText}
+          </span>
         </div>
         <div className="met mono" aria-label="Mission elapsed time">
           <span className="met-label">MET</span>
@@ -546,6 +598,16 @@ export default function App() {
           <button type="button" className={`btn btn-toggle ${inspector ? "on" : ""}`} aria-pressed={inspector} onClick={() => setInspector((v) => !v)}>
             Protocol Inspector
           </button>
+          <button
+            type="button"
+            className={`btn btn-debrief ${filed ? "ready" : ""}`}
+            aria-haspopup="dialog"
+            onClick={openDebrief}
+            title={filed ? "Mission closed: the debrief is ready to file" : "Flight director summary of this mission"}
+            {...selectable}
+          >
+            Flight Debrief
+          </button>
           <button type="button" className="btn btn-reset" onClick={resetMission}>
             Reset Mission
           </button>
@@ -555,12 +617,13 @@ export default function App() {
       <main className="floor">
         <div className="col-left">
           <section className="panel handset" aria-label="Handset transport">
-            <header className="panel-label">
+            {/* A long caption takes the whole bar rather than ending in an ellipsis. */}
+            <header className={`panel-label ${caption.length > CAPTION_FITS ? "caption-only" : ""}`}>
               <span>HANDSET TRANSPORT</span>
-              <span className={`panel-label-right mono ${demo && !notice ? "demo-caption" : ""}`}>{notice || (listening ? "MIC HOT · RELEASE TO SEND" : demo)}</span>
+              <span className={`panel-label-right mono ${demo && !notice ? "demo-caption" : ""}`}>{caption}</span>
             </header>
             <div className="transport">
-              <button type="button" className={`tbtn ${mode === "sim" ? "lit-green" : ""}`} onClick={openFlightLoop}>
+              <button type="button" className={`tbtn ${mode === "sim" ? "lit-green" : ""}`} onClick={() => openFlightLoop()}>
                 <span className="tbtn-top">{mode === "sim" ? "LOOP OPEN" : "OPEN"}</span>
                 <span className="tbtn-main">Open Flight Loop</span>
               </button>
@@ -624,7 +687,7 @@ export default function App() {
                   <span>LINK {mode === "sim" ? "WS/SIM" : "STANDBY"}</span>
                   <span>ENGINE {provider}</span>
                   <span>OS VOICE {osVoiceOn ? "ON" : "MUTED"}</span>
-                  <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={() => void runRescueDemo()} title="Auto-play the full rescue over the live WebSocket">
+                  <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={() => void runRescueDemo()} title={`Auto-play the Scenario 0${craft.scenario} rescue over the live WebSocket`}>
                     {demoRunning ? "Stop demo" : "Demo rescue ▶"}
                   </button>
                 </>
@@ -635,16 +698,16 @@ export default function App() {
           <section className="panel loops" aria-label="Comm loops">
             <header className="panel-label">
               <span>COMM LOOPS</span>
-              <span className="panel-label-right mono">VOICE {LOOP_VOICE[loop]}</span>
+              <span className="panel-label-right mono">VOICE {mission.voices[loop]}</span>
             </header>
             <div className="loopkeys">
-              {LOOPS.map((l) => {
+              {mission.loops.map((l) => {
                 const active = l.n === loop && mode !== "idle";
                 const talking = speakingLoop === l.n;
                 const role = xlink?.loops.find((x) => x.n === l.n)?.role;
                 return (
                   <button key={l.n} type="button" className={`loopkey ${active ? "active" : ""} ${talking ? "talking" : ""} ${role ? "xlink" : ""}`} onClick={() => selectLoop(l.n)} aria-pressed={active}>
-                    {role && <span className="xlink-badge mono">{role === "readback" ? "READBACK" : "INTERLOCK"}</span>}
+                    {role && <span className="xlink-badge mono">{role.toUpperCase()}</span>}
                     <span className="cap">
                       <span className="cap-num mono">{l.n}</span>
                       <span className="cap-call">{l.callsign}</span>
@@ -691,7 +754,7 @@ export default function App() {
         </div>
 
         <div className="col-right">
-          <TelemetryCRT craft={craft} scope={scope} remote={mode === "twilio"} outcome={view ? outcome : null} xlink={xlink} />
+          <TelemetryCRT craft={craft} scope={scope} remote={mode === "twilio"} outcome={view ? outcome : null} xlink={xlink} onDebrief={openDebrief} />
           <div className="lower">
             <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} focus={focus} marks={marks} code={xlink?.code} />
             <ProcedureLedger craft={craft} learned={view?.learned ?? []} focus={focus} onFocus={toggleFocus} readout={readout} />
@@ -707,6 +770,11 @@ export default function App() {
           />
         </div>
       </main>
+      {debriefOpen &&
+        createPortal(
+          <DebriefModal record={record} error={debriefError} note={debriefNote} onClose={closeDebrief} onPrint={() => window.print()} onCopy={() => void copyLog()} />,
+          document.body,
+        )}
     </div>
   );
 }

@@ -20,6 +20,28 @@ function reg(value: number): string {
   return (value < 0 ? "−" : "+") + String(n).padStart(5, "0").slice(-5);
 }
 
+/** R1–R3 follow the numbers that decide the active crisis. */
+export function registers(craft: Craft): [string, string, number][] {
+  if (craft.scenario === 2) {
+    return [
+      ["R1", "ROLL °/S", craft.roll_rate],
+      ["R2", "RCS %", craft.rcs_prop],
+      ["R3", "He C PSI", craft.he_c ?? 0],
+    ];
+  }
+  return [
+    ["R1", "O2 %", craft.o2],
+    ["R2", "BUS V", craft.bus_b],
+    ["R3", "ΔV M/S", craft.dv_margin],
+  ];
+}
+
+/** Major mode on the PROG lamp: 40 after the TEI burn (01), 41 (RCS thrusting) on the aux bank (02). */
+export function progDigits(craft: Craft, dsky: DskyState | null): string {
+  if (craft.scenario === 2) return craft.aux_bank || dsky?.prog === "41" ? "41" : "00";
+  return dsky?.prog === "40" || craft.tei_executed ? "40" : "64";
+}
+
 const KEY_SUB: Record<string, string> = { "#": "PRO", "*": "CLR", "0": "", "4": "AGC" };
 
 export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey, guide = null }: Props) {
@@ -59,7 +81,7 @@ export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey, guide = 
             </div>
             <div className="el-cell">
               <span className="el-label">PROG</span>
-              <SevenSeg value={dsky?.prog === "40" || craft.tei_executed ? "40" : "64"} size={26} label="program" />
+              <SevenSeg value={progDigits(craft, dsky)} size={26} label="program" />
             </div>
           </div>
           <div className="el-row">
@@ -73,14 +95,10 @@ export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey, guide = 
             </div>
           </div>
           <div className="el-rule" />
-          {[
-            ["R1", "O2 %", craft.o2],
-            ["R2", "BUS V", craft.bus_b],
-            ["R3", "ΔV M/S", craft.dv_margin],
-          ].map(([r, unit, val]) => (
-            <div className="el-reg" key={r as string}>
-              <span className="el-reg-label">{unit as string}</span>
-              <SevenSeg value={reg(val as number)} size={17} label={`${unit} ${(val as number).toFixed(1)}`} />
+          {registers(craft).map(([r, unit, val]) => (
+            <div className="el-reg" key={r}>
+              <span className="el-reg-label">{unit}</span>
+              <SevenSeg value={reg(val)} size={17} label={`${unit} ${val.toFixed(1)}`} />
             </div>
           ))}
         </div>

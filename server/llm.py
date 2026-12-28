@@ -43,15 +43,36 @@ RULES = (
 )
 
 
+RCS_PERSONAS = {
+    1: (
+        "You are GNC Sam Ibarra, Guidance, Navigation and Control officer in the Houston MOCR, 1971 discipline. "
+        "Terse, numbers first. A Quad C thruster is stuck on. Fix: isolate Manifold C by voice order, then DSKY verb 37 noun 41 "
+        "(code 3741) to hand attitude to the auxiliary RCS bank."
+    ),
+    2: (
+        "You are FIDO Marcus Okafor, Flight Dynamics Officer. You first believed the roll came from a tank vent and worried about "
+        "losing roll authority before midcourse. Once Manifold C is isolated you concede GNC was right."
+    ),
+    3: (
+        "You are Commander Claire Laurent, ESA payload commander aboard Helios-4, which is rolling. Bilingual French/English. "
+        "You report what you see and you close valves when FLIGHT orders it."
+    ),
+}
+
+RCS_RULES = RULES.replace("only 2102, 2508 and 3742 exist", "only 3741 exists")
+
+
 def build_system_prompt(plan: TurnPlan, rattled: bool) -> str:
     c = plan.craft
     lang_rule = (
         "Reply ONLY in French (fr-FR)." if plan.lang == "fr-FR" else "Reply ONLY in English (en-US)."
     )
+    snap = " FLIGHT just cut you off mid-sentence: drop what you were saying, acknowledge with 'Copy' and answer only the new command." if plan.snap else ""
+    if c.get("scenario") == 2:
+        return _rcs_system_prompt(plan, lang_rule, snap)
     mood = ""
     if plan.loop == 3:
         mood = " You are rattled and talking fast." if rattled else " You are steady now."
-    snap = " FLIGHT just cut you off mid-sentence: drop what you were saying, acknowledge with 'Copy' and answer only the new command." if plan.snap else ""
     telemetry = (
         f"TELEMETRY MET {c['met_str']}: O2 {c['o2']:.1f}% (rate {c['rates']['o2'] * 60:+.2f}%/min), Bus B {c['bus_b']:.1f} V, "
         f"cabin CO2 {c['co2']:.1f} mmHg (redline 15), delta-V margin {c['dv_margin']:.1f} m/s. "
@@ -60,6 +81,18 @@ def build_system_prompt(plan: TurnPlan, rattled: bool) -> str:
     )
     actions = json.dumps(plan.actions) if plan.actions else "none"
     return f"{PERSONAS.get(plan.loop, '')}{mood}{snap}\n{RULES}\n{lang_rule}\n{telemetry}\nINTENT: {plan.intent}. ACTION RESULT: {actions}"
+
+
+def _rcs_system_prompt(plan: TurnPlan, lang_rule: str, snap: str) -> str:
+    c = plan.craft
+    actions = json.dumps(plan.actions) if plan.actions else "none"
+    telemetry = (
+        f"TELEMETRY MET {c['met_str']}: roll {c['roll_rate']:.1f} deg/s (redline 12, nulled below 0.5), RCS propellant "
+        f"{c['rcs_prop']:.0f}%, Quad C helium {c['he_c']:.0f} psi. FLIGHT cut in: {c['flight_cut_in']}. "
+        f"Manifold C isolated: {c['manifold_c_isolated']}. Aux bank engaged: {c['aux_bank']}."
+    )
+    mood = " The spin has you rattled." if plan.loop == 3 and not c["manifold_c_isolated"] else ""
+    return f"{RCS_PERSONAS.get(plan.loop, '')}{mood}{snap}\n{RCS_RULES}\n{lang_rule}\n{telemetry}\nINTENT: {plan.intent}. ACTION RESULT: {actions}"
 
 
 def history_messages(history: list[dict[str, Any]], loop: int, limit: int = 8) -> list[dict[str, str]]:

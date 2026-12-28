@@ -1,6 +1,6 @@
 /**
  * One-click judge walkthrough: the full crisis rescue, driven over the live
- * /ws/sim WebSocket exactly as an operator would fly it.
+ * /ws/sim WebSocket exactly as an operator would fly it. One script per scenario.
  */
 
 export type DemoStep =
@@ -10,7 +10,11 @@ export type DemoStep =
   | { kind: "idle"; quietMs?: number }
   | { kind: "cutin"; caption: string }
   | { kind: "say"; text: string; caption: string }
-  | { kind: "keys"; seq: string; caption: string };
+  | { kind: "keys"; seq: string; caption: string }
+  /** Wait until the line containing `match` is being spoken and `chars` of it have been heard. */
+  | { kind: "hear"; match: string; chars: number; caption: string }
+  /** Wait for the mission to close (Scenario 02 damps out on the server clock). */
+  | { kind: "settle"; caption: string };
 
 export const DEMO_RESCUE: DemoStep[] = [
   { kind: "open", caption: "OPEN FLIGHT LOOP" },
@@ -40,6 +44,29 @@ export const DEMO_RESCUE: DemoStep[] = [
   { kind: "idle", quietMs: 1200 },
 ];
 
+export const DEMO_RCS: DemoStep[] = [
+  { kind: "open", caption: "OPEN FLIGHT LOOP · SCENARIO 02" },
+  { kind: "pace", cps: 30 },
+  { kind: "hear", match: "FIDO disagrees", chars: 70, caption: "GNC AND FIDO DISAGREE" },
+  { kind: "cutin", caption: "CUT IN ON FIDO · TAKE THE LOOP" },
+  { kind: "wait", ms: 700 },
+  { kind: "say", text: "CAPCOM, FLIGHT. Isolate Manifold C.", caption: "ORDER · ISOLATE MANIFOLD C" },
+  { kind: "idle" },
+  { kind: "say", text: "FIDO, FLIGHT. Confirm your rates.", caption: "FIDO · CONFIRM RATES" },
+  { kind: "idle" },
+  { kind: "say", text: "GNC, FLIGHT. What do I do?", caption: "GNC · AUX BANK CODE" },
+  { kind: "idle" },
+  { kind: "keys", seq: "4", caption: "LOOP 4 · AGC" },
+  { kind: "idle" },
+  { kind: "keys", seq: "3741#", caption: "V37 N41 · AUX BANK TRANSFER" },
+  { kind: "settle", caption: "DAMPING ROLL BELOW 0.5°/S" },
+  { kind: "idle", quietMs: 1200 },
+];
+
+export function demoSteps(scenario: number): DemoStep[] {
+  return scenario === 2 ? DEMO_RCS : DEMO_RESCUE;
+}
+
 export interface DemoDriver {
   open(): void;
   setPace(cps: number): void;
@@ -49,6 +76,8 @@ export interface DemoDriver {
   idle(quietMs: number): Promise<void>;
   wait(ms: number): Promise<void>;
   caption(text: string, index: number, total: number): void;
+  hear?(match: string, chars: number): Promise<void>;
+  settle?(): Promise<void>;
 }
 
 /** Runs the steps in order. Returns false if `cancelled()` stopped it early. */
@@ -81,11 +110,23 @@ export async function runDemo(steps: DemoStep[], d: DemoDriver, cancelled: () =>
       case "keys":
         await d.keys(s.seq);
         break;
+      case "hear":
+        await d.hear?.(s.match, s.chars);
+        break;
+      case "settle":
+        await d.settle?.();
+        break;
     }
   }
   return !cancelled();
 }
 
+/** 1 or 2 when `?demo=` asks for a walkthrough, else 0. */
+export function demoScenario(search: string): 0 | 1 | 2 {
+  const d = new URLSearchParams(search).get("demo");
+  return d === "1" ? 1 : d === "2" ? 2 : 0;
+}
+
 export function demoRequested(search: string): boolean {
-  return new URLSearchParams(search).get("demo") === "1";
+  return demoScenario(search) !== 0;
 }

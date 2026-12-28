@@ -1,6 +1,7 @@
-import type { KeyboardEvent, MouseEvent } from "react";
-import { INTERLOCKS, type Focus } from "../lib/crosslink";
-import type { Craft } from "../lib/types";
+import { interlocksFor, loopName, type Focus } from "../lib/crosslink";
+import { scenarioOf } from "../lib/scenarios";
+import { selectable } from "../lib/selectable";
+import type { Craft, LedgerStep } from "../lib/types";
 
 interface Props {
   craft: Craft;
@@ -11,26 +12,29 @@ interface Props {
   readout: { tag: string; lines: [string, string] } | null;
 }
 
-const OUTCOME_SHORT = { active: "CRISIS ACTIVE", splashdown: "CREW SAFE", los: "LOSS OF SIGNAL" } as const;
+const OUTCOME_SHORT = { active: "CRISIS ACTIVE", splashdown: "CREW SAFE", recovered: "ATTITUDE SAFE", los: "LOSS OF SIGNAL" } as const;
 const STATUS_TEXT = { done: "DONE", ready: "READY", blocked: "HOLD" } as const;
-
-/**
- * A mouse selection must not take keyboard focus, or Enter would stop meaning PRO on the DSKY.
- * Tab users still activate with Enter because the event stops before the keypad listener.
- */
-const selectable = {
-  onMouseDown: (e: MouseEvent) => e.preventDefault(),
-  onKeyDown: (e: KeyboardEvent) => {
-    if (e.key === "Enter") e.stopPropagation();
-  },
+/** How each voice step of Scenario 02 is flown. */
+const VOICE_STEP_HELP: Record<string, [string, string]> = {
+  "01": ["TALK OVER GNC OR FIDO MID-REPORT", "FLIGHT CUT IN ON THE LOOP"],
+  "02": ["SAY “ISOLATE MANIFOLD C”", "ORDER RELAYED TO THE CREW"],
 };
 
+function sourceLine(craft: Craft, step: LedgerStep, learned: string[]): string {
+  if (!step.code) return VOICE_STEP_HELP[step.step]?.[step.status === "done" ? 1 : 0] ?? "";
+  const rcs = craft.scenario === 2;
+  const loop = rcs ? 1 : step.code === "3742" ? 2 : 1;
+  const source = loopName(craft.scenario, loop);
+  return learned.includes(step.code) ? `CODE READ BACK BY ${source}` : `CODE SOURCE: ${source}, LOOP ${loop}`;
+}
+
 export function ProcedureLedger({ craft, learned, focus, onFocus, readout }: Props) {
+  const gates = interlocksFor(craft.scenario);
   return (
     <section className="panel ledger-panel" aria-label="Emergency procedure ledger">
       <header className="panel-label">
         <span>EMERGENCY PROCEDURE</span>
-        <span className="panel-label-right mono">EP-4 · SM CRYO FAULT</span>
+        <span className="panel-label-right mono">{scenarioOf(craft.scenario).procedure}</span>
       </header>
       <div className="card">
         <ol className="ledger">
@@ -41,23 +45,19 @@ export function ProcedureLedger({ craft, learned, focus, onFocus, readout }: Pro
                 <span className="ledger-body">
                   <span className="ledger-title">
                     {s.title}
-                    <span className="ledger-code mono">
-                      V{s.code.slice(0, 2)} N{s.code.slice(2)} [{s.code}]
-                    </span>
+                    <span className="ledger-code mono">{s.code ? `V${s.code.slice(0, 2)} N${s.code.slice(2)} [${s.code}]` : s.tag}</span>
                   </span>
                   <span className="ledger-check mono">{s.checkpoint}</span>
-                  <span className="ledger-src mono">
-                    {learned.includes(s.code) ? `CODE READ BACK BY ${s.code === "3742" ? "FIDO" : "EECOM"}` : `CODE SOURCE: ${s.code === "3742" ? "FIDO, LOOP 2" : "EECOM, LOOP 1"}`}
-                  </span>
+                  <span className="ledger-src mono">{sourceLine(craft, s, learned)}</span>
                 </span>
                 <span className="stamp mono">{STATUS_TEXT[s.status]}</span>
               </button>
             </li>
           ))}
         </ol>
-        <div className="interlocks" role="group" aria-label="TEI interlocks">
-          <span className="interlock-title mono">TEI INTERLOCKS</span>
-          {INTERLOCKS.map((i) => (
+        <div className="interlocks" role="group" aria-label={gates.title}>
+          <span className="interlock-title mono">{gates.title}</span>
+          {gates.chips.map((i) => (
             <button
               key={i.label}
               type="button"

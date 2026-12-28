@@ -14,7 +14,8 @@ interface Props {
   code?: string;
 }
 
-function markText({ role, cut }: Mark, code: string): string {
+function markText({ role, cut, label }: Mark, code: string): string {
+  if (label) return cut ? `${label} NOT HEARD` : label;
   const what = role === "readback" ? `V${code.slice(0, 2)} N${code.slice(2)}` : "INTERLOCK";
   if (cut) return `${what} NOT HEARD`;
   return role === "readback" ? `${what} READBACK` : what;

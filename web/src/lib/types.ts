@@ -1,38 +1,57 @@
-export type Channel = "o2" | "bus_b" | "co2" | "dv_margin";
+export type ScenarioId = 1 | 2;
+/** Gauge channels: the first four belong to Scenario 01, the rest to Scenario 02. */
+export type Channel = "o2" | "bus_b" | "co2" | "dv_margin" | "roll_rate" | "rcs_prop" | "he_c" | "he_abd";
 export type Level = "nominal" | "caution" | "warning";
-export type Outcome = "active" | "splashdown" | "los";
+export type Outcome = "active" | "splashdown" | "recovered" | "los";
 
 export interface LedgerStep {
   step: string;
   title: string;
+  /** 4-digit VERB/NOUN, or "" for a step flown by voice. */
   code: string;
   status: "done" | "ready" | "blocked";
   checkpoint: string;
+  /** How a codeless step is flown, e.g. "BARGE-IN". */
+  tag?: string;
 }
 
 export interface Craft {
+  scenario: ScenarioId;
   met: number;
   met_str: string;
   o2: number;
   bus_b: number;
   co2: number;
   dv_margin: number;
+  o2_psi: number;
+  cabin_temp: number;
+  roll_rate: number;
+  rcs_prop: number;
   stress: number;
   cryo_isolated: boolean;
   bus_shed: boolean;
   scrubber_rigged: boolean;
   capcom_go: boolean;
   tei_executed: boolean;
+  // Scenario 02 only
+  he_c?: number;
+  he_abd?: number;
+  roll_peak?: number;
+  flight_cut_in?: boolean;
+  manifold_c_isolated?: boolean;
+  aux_bank?: boolean;
+  jet_stuck?: boolean;
+  rates_nulled?: boolean;
   outcome: Outcome;
   los_reason: string;
   opr_errors: number;
-  levels: Record<Channel, Level>;
+  levels: Partial<Record<Channel, Level>>;
   master_alarm: boolean;
   trajectory: "drift" | "free_return";
-  rates: Record<Channel, number>;
+  rates: Partial<Record<Channel, number>>;
   ledger: LedgerStep[];
   outcome_label: string;
-  history: Record<Channel, number[]>;
+  history: Partial<Record<Channel, number[]>>;
 }
 
 export interface DskyResult {
@@ -103,6 +122,11 @@ export const LOOPS: LoopDef[] = [
 
 /** Telemetry shown before a loop is open: identical to server/spacecraft.py defaults. */
 export const INITIAL_CRAFT: Craft = {
+  scenario: 1,
+  o2_psi: 832,
+  cabin_temp: 70,
+  roll_rate: 0.4,
+  rcs_prop: 68,
   met: 104 * 3600 + 12 * 60 + 8,
   met_str: "104:12:08",
   o2: 41.6,
@@ -129,4 +153,34 @@ export const INITIAL_CRAFT: Craft = {
   ],
   outcome_label: "CRISIS ACTIVE",
   history: { o2: [41.6], bus_b: [26.1], co2: [7.4], dv_margin: [58] },
+};
+
+/** Scenario 02 before a loop is open: identical to server/rcs.py defaults. */
+export const INITIAL_RCS_CRAFT: Craft = {
+  ...INITIAL_CRAFT,
+  scenario: 2,
+  o2: 86,
+  o2_psi: 902,
+  bus_b: 27.3,
+  co2: 5.1,
+  cabin_temp: 72,
+  stress: 5,
+  roll_rate: 3,
+  rcs_prop: 62,
+  he_c: 3250,
+  he_abd: 4100,
+  roll_peak: 3,
+  flight_cut_in: false,
+  manifold_c_isolated: false,
+  aux_bank: false,
+  jet_stuck: true,
+  rates_nulled: false,
+  levels: { roll_rate: "nominal", rcs_prop: "nominal", he_c: "nominal", he_abd: "nominal" },
+  rates: { roll_rate: 0.05, rcs_prop: -0.18, he_c: -9, he_abd: 0 },
+  ledger: [
+    { step: "01", title: "Cut In, Take the Loop", code: "", tag: "BARGE-IN", status: "ready", checkpoint: "GNC / FIDO SPLIT · ROLL 3.0°/s" },
+    { step: "02", title: "Isolate Manifold C", code: "", tag: "VOICE ORDER", status: "ready", checkpoint: "He C 3250 psi · rate -540/min" },
+    { step: "03", title: "Aux Bank Transfer", code: "3741", status: "blocked", checkpoint: "ROLL 3.00°/s → < 0.5 · RCS 62%" },
+  ],
+  history: { roll_rate: [3], rcs_prop: [62], he_c: [3250], he_abd: [4100] },
 };
