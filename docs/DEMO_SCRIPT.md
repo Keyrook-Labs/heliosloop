@@ -18,4 +18,6 @@ Setup: the console is open full screen at 1280×800 next to a phone on speaker t
 
 ## Backup: no phone
 
+Fastest path: open `/?demo=1` (or click **Demo rescue ▶**). The console flies the whole rescue by itself over the live WebSocket in about a minute; narrate over it.
+
 Click **Open Flight Loop**. The browser simulator speaks the same ConversationRelay protocol over `/ws/sim`. Use the loop cues and the on-screen keypad, and press **CUT IN** during EECOM's opening line. OS speech is muted; mention that real calls use Google Neural2 voices.

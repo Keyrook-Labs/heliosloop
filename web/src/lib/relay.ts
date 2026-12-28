@@ -103,6 +103,11 @@ export class SimRelay {
     return this.current !== null;
   }
 
+  /** True while anything is still playing out: speech, a hardware cue, or queued items. */
+  get busy(): boolean {
+    return this.pumping || this.current !== null || this.queue.some((q) => q.kind === "speech" || q.kind === "cue");
+  }
+
   sendFrame(frame: WireFrame): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
   }

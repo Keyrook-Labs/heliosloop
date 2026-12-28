@@ -40,43 +40,41 @@ export function FlightStrip({ entries, speech, queued, live }: Props) {
         <span>FLIGHT LOOP · TRANSCRIPT</span>
         <span className="panel-label-right mono">{entries.length} LINES</span>
       </header>
-      <div className="paper" ref={ref}>
-        {entries.length === 0 && (
-          <p className="paper-empty">
-            {live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or dial in via Twilio, to take the FLIGHT chair."}
-          </p>
-        )}
-        {entries.map((e) => {
-          const isSpeaking = e.id === speakingId && speech;
-          const isQueued = queuedIds.has(e.id);
-          return (
-            <div key={e.id} className={`strip-row kind-${e.kind} ${isQueued ? "queued" : ""} ${isSpeaking ? "speaking" : ""}`}>
-              <span className="strip-met mono">{e.met}</span>
-              <span className="strip-spk">{e.speaker}</span>
-              <span className={`strip-lang mono ${e.lang === "fr-FR" ? "fr" : ""}`}>{e.lang.toUpperCase()}</span>
-              <span className="strip-text">
-                {isSpeaking ? (
-                  <>
-                    {speech!.revealed}
-                    <span className="unspoken">{speech!.text.slice(speech!.revealed.length)}</span>
-                  </>
-                ) : (
-                  e.text
-                )}
-                {e.rolled_back_tail && (
-                  <>
-                    {" "}
-                    <del className="cut" title="Rolled back: utteranceUntilInterrupt">
-                      {e.rolled_back_tail}
-                    </del>
-                    <span className="cut-mark mono">CUT</span>
-                  </>
-                )}
-                {isQueued && <span className="queued-mark mono">QUEUED</span>}
-              </span>
-            </div>
-          );
-        })}
+      <div className="strip-rail">
+        <div className="paper" ref={ref}>
+          {entries.length === 0 && <p className="paper-empty">{live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or dial in via Twilio, to take the FLIGHT chair."}</p>}
+          {entries.map((e) => {
+            const isSpeaking = e.id === speakingId && speech;
+            const isQueued = queuedIds.has(e.id);
+            return (
+              <div key={e.id} className={`strip-row kind-${e.kind} ${isQueued ? "queued" : ""} ${isSpeaking ? "speaking" : ""}`}>
+                <span className="strip-met mono">{e.met}</span>
+                <span className="strip-spk">{e.speaker}</span>
+                <span className={`strip-lang mono ${e.lang === "fr-FR" ? "fr" : ""}`}>{e.lang.toUpperCase()}</span>
+                <span className="strip-text">
+                  {isSpeaking ? (
+                    <>
+                      {speech!.revealed}
+                      <span className="unspoken">{speech!.text.slice(speech!.revealed.length)}</span>
+                    </>
+                  ) : (
+                    e.text
+                  )}
+                  {e.rolled_back_tail && (
+                    <>
+                      {" "}
+                      <del className="cut" title="Rolled back: utteranceUntilInterrupt">
+                        {e.rolled_back_tail}
+                      </del>
+                      <span className="cut-mark mono">CUT</span>
+                    </>
+                  )}
+                  {isQueued && <span className="queued-mark mono">QUEUED</span>}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </section>
   );

@@ -2,6 +2,12 @@
 
 **A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon.
 
+![Crisis: EECOM cut off mid-callout, FIDO reading the burn, O2 venting](docs/screenshot-crisis.png)
+
+![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL](docs/screenshot-console.png)
+
+Repository: [github.com/Keyrook-Labs/heliosloop](https://github.com/Keyrook-Labs/heliosloop) · Quick look: run it locally and open `http://127.0.0.1:8000/?demo=1` to watch the full rescue fly itself.
+
 You dial a Twilio number and you are FLIGHT, the Flight Director, on the Mission Control voice loop. Helios-4 is in lunar orbit with a venting oxygen tank, a shorted fuel cell and a cabin filling with CO2. Four loops answer you:
 
 | Key | Loop | Who | What they do |
@@ -13,15 +19,14 @@ You dial a Twilio number and you are FLIGHT, the Flight Director, on the Mission
 
 Close Cryo-2 (`2102#`), shed Bus B (`2508#`), get Claire to rig the lithium-hydroxide adapter and give a GO, then burn (`3742#`). You get **CREW SAFE · SPLASHDOWN NOMINAL**. If O2 reaches 0%, Bus B drops below 21.0 V or CO2 reaches 15 mmHg first, you get **LOSS OF SIGNAL**. Call back and the loop remembers your last shift.
 
-![Console after splashdown](docs/screenshot-console.png)
-
 ## What makes it voice-first
 
 - **Barge-in is part of the game.** `reportInputDuringAgentSpeech="any"`. When you interrupt EECOM, the server cancels her turn, cuts her transcript line at Twilio's `utteranceUntilInterrupt`, stores the unspoken tail in SQLite, and prints it struck through on the flight strip. Codes she never got to say are not marked as learned.
 - **Live language switching.** Claire's panic burst sends `{"type":"language","ttsLanguage":"fr-FR","transcriptionLanguage":"fr-FR"}` before her French line. "English please" switches back.
-- **One voice per loop.** Each loop sets its own Google Neural2 voice with a `config` frame (`en-US-Neural2-F/D/A/C`, `fr-FR-Neural2-B`).
+- **One voice per loop.** Each loop sets its own Google Neural2 voice with a `config` frame (EECOM `en-US-Neural2-F`, FIDO `en-US-Neural2-D`, AGC `en-US-Neural2-A`, CAPCOM `en-US-Neural2-C`; Claire's French lines use the female `fr-FR-Neural2-A`).
 - **DTMF is a real command channel.** The AGC loop has no speech input: 4-digit VERB/NOUN codes, `#` confirms, `*` clears, a 5th digit is `OPR ERR`. `3742` checks interlocks (Cryo-2 isolated, Bus B shed, CAPCOM GO) and refuses until all three hold.
 - **Hardware cues instead of robot speech.** Five procedural WAVs (`master_alarm`, Quindar `comm_beep` at 2525/2475 Hz, `dsky_confirm`, `dsky_reject`, `loop_switch`) go out as ConversationRelay `play` frames. In the browser simulator, OS speech synthesis is **off by default** (`OS Voice: Off`).
+- **Console foley, synthesized in WebAudio.** Keying the loop plays the NASA Quindar intro tone (2525 Hz, 250 ms) and unkeying plays the outro tone (2475 Hz, 250 ms). DSKY keys make a micro-switch click and changing loops clacks a relay. Nothing sounds until your first click or keypress.
 
 ## Run it locally (no API keys needed)
 
@@ -35,6 +40,8 @@ python3 -m venv .venv
 ```
 
 The simulator speaks the same ConversationRelay protocol over `/ws/sim` that Twilio speaks over `/ws/relay`, so everything in the browser also runs on a real call. Type on the loop, use **Hold to Talk** (Web Speech API), press **CUT IN** to barge in, and key the DSKY with the on-screen pad or your keyboard (Enter = PRO, Esc = CLR).
+
+**Judge walkthrough:** open `http://127.0.0.1:8000/?demo=1`, or click **Demo rescue ▶** on the handset link line (also in the Protocol Inspector header). It flies the whole rescue over the live `/ws/sim` WebSocket: open the loop, **CUT IN** on EECOM mid-sentence (the unspoken tail is rolled back), `2102#` (Cryo-2 isolated), `2508#` (Bus B shed), CAPCOM switches `en-US → fr-FR` and Claire rigs the LiOH bypass and gives a GO, FIDO's gimbal check, `3742#` (TEI burn), then **CREW SAFE · SPLASHDOWN NOMINAL**. It takes about a minute. Click the button again to stop it.
 
 For development: `cd web && npm run dev` (Vite proxies `/api`, `/ws`, `/audio` to port 8000).
 
@@ -73,12 +80,12 @@ Gameplay never depends on the LLM. Intents and spacecraft state are decided by d
 ## Tests
 
 ```bash
-.venv/bin/pytest -v                                   # 50 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 37 Vitest tests
-.venv/bin/python scripts/capture_screenshots.py      # 1280×800 crisis + rescue screenshots
+.venv/bin/pytest -q                                   # 50 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 51 Vitest tests
+.venv/bin/python scripts/capture_screenshots.py      # 1280×800 crisis + ?demo=1 rescue screenshots (headless Chrome, --mute-audio --hide-scrollbars)
 ```
 
-Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against the Twilio SDK), physics determinism and every failure mode, all three DSKY codes, `OPR ERR`, the out-of-order `3742` guard, interrupt rollback and persistence, the French switch, returning-caller memory, reconnects, token rate limits, outbound gating, LLM fallback, Quindar tone frequency, and a full rescue over both the session API and real WebSockets. Frontend tests cover DTMF frequencies, the DSKY parser, the remote-call scope driver, spoken-prefix slicing, the simulator's barge-in frames, muted-by-default OS speech, and CSS rules (no `border-left` stripes, no blurred shadows, no purple, the full palette, page locked against scrolling).
+Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against the Twilio SDK), physics determinism and every failure mode, all three DSKY codes, `OPR ERR`, the out-of-order `3742` guard, interrupt rollback and persistence, the French switch, returning-caller memory, reconnects, token rate limits, outbound gating, LLM fallback, Quindar tone frequency, and a full rescue over both the session API and real WebSockets. Frontend tests cover DTMF frequencies, the DSKY parser, the remote-call scope driver, spoken-prefix slicing, the simulator's barge-in frames, muted-by-default OS speech, the Quindar 2525/2475 Hz constants and foley gesture/mute gating, the order of the demo rescue walkthrough, and CSS rules (no `border-left` stripes, no blurred shadows, no purple, the full palette, CRT scanline and keycap depth rules, page locked against scrolling).
 
 ## Layout
 

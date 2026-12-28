@@ -4,6 +4,8 @@ interface Props {
   open: boolean;
   wire: WireRecord[];
   onClose: () => void;
+  onDemo?: () => void;
+  demoRunning?: boolean;
 }
 
 function summarize(f: WireRecord["frame"]): string {
@@ -13,16 +15,23 @@ function summarize(f: WireRecord["frame"]): string {
 }
 
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, onClose }: Props) {
+export function ProtocolInspector({ open, wire, onClose, onDemo, demoRunning = false }: Props) {
   if (!open) return null;
   const rows = wire.slice(-120).reverse();
   return (
     <aside className="inspector" aria-label="Protocol inspector">
       <header className="inspector-head">
         <span>PROTOCOL INSPECTOR · CONVERSATIONRELAY WIRE</span>
-        <button type="button" className="btn btn-flat" onClick={onClose}>
-          CLOSE
-        </button>
+        <span className="inspector-actions">
+          {onDemo && (
+            <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={onDemo} title="Auto-play the full rescue over the live WebSocket">
+              {demoRunning ? "Stop demo" : "Demo rescue ▶"}
+            </button>
+          )}
+          <button type="button" className="btn btn-flat" onClick={onClose}>
+            CLOSE
+          </button>
+        </span>
       </header>
       <div className="inspector-legend mono">
         <span className="dir-in">▼ IN</span> Twilio → server · <span className="dir-out">▲ OUT</span> server → Twilio

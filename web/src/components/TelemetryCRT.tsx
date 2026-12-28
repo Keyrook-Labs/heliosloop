@@ -95,11 +95,15 @@ function Trajectory({ craft }: { craft: Craft }) {
         <circle cx="62" cy="116" r="24" />
         <ellipse cx="62" cy="116" rx="10" ry="24" />
         <line x1="38" x2="86" y1="116" y2="116" />
-        <text x="62" y="158" textAnchor="middle">EARTH</text>
+        <text x="62" y="158" textAnchor="middle">
+          EARTH
+        </text>
       </g>
       <g className="body moon">
         <circle cx="330" cy="112" r="13" />
-        <text x="330" y="88" textAnchor="middle">MOON</text>
+        <text x="330" y="88" textAnchor="middle">
+          MOON
+        </text>
       </g>
       <path ref={corridorRef} d={CORRIDOR} className={ret ? "corridor live" : "corridor planned"} />
       <path ref={driftRef} d={DRIFT} className={ret ? "drift faded" : "drift live"} />
@@ -190,22 +194,24 @@ export function TelemetryCRT({ craft, scope, remote, outcome }: Props) {
         <span>TELEMETRY · CRT 2</span>
         <span className="panel-label-right mono">HELIOS-4 · LUNAR ORBIT · MET {craft.met_str}</span>
       </header>
-      <div className="crt-glass">
-        <div className="crt-gauges">
-          {GAUGES.map((g) => (
-            <Gauge key={g.k} g={g} craft={craft} />
-          ))}
-        </div>
-        <div className="crt-traj">
-          <Trajectory craft={craft} />
-        </div>
-        <Waveform scope={scope} remote={remote} />
-        {outcome && (
-          <div className={`crt-outcome ${outcome.outcome === "splashdown" ? "ok" : "bad"}`} role="status">
-            <span className="crt-outcome-label">{outcome.label}</span>
-            {outcome.debrief && <span className="crt-outcome-debrief">{outcome.debrief}</span>}
+      <div className="crt-bezel">
+        <div className="crt-glass">
+          <div className="crt-gauges">
+            {GAUGES.map((g) => (
+              <Gauge key={g.k} g={g} craft={craft} />
+            ))}
           </div>
-        )}
+          <div className="crt-traj">
+            <Trajectory craft={craft} />
+          </div>
+          <Waveform scope={scope} remote={remote} />
+          {outcome && (
+            <div className={`crt-outcome ${outcome.outcome === "splashdown" ? "ok" : "bad"}`} role="status">
+              <span className="crt-outcome-label">{outcome.label}</span>
+              {outcome.debrief && <span className="crt-outcome-debrief">{outcome.debrief}</span>}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

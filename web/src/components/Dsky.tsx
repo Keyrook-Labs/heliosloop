@@ -8,6 +8,8 @@ interface Props {
   craft: Craft;
   uplink: boolean;
   armed: boolean;
+  /** Key currently held down (keyboard or demo), so it renders depressed. */
+  pressed?: string;
   onKey: (k: string) => void;
 }
 
@@ -18,7 +20,7 @@ function reg(value: number): string {
 
 const KEY_SUB: Record<string, string> = { "#": "PRO", "*": "CLR", "0": "", "4": "AGC" };
 
-export function Dsky({ dsky, craft, uplink, armed, onKey }: Props) {
+export function Dsky({ dsky, craft, uplink, armed, pressed = "", onKey }: Props) {
   const buffer = dsky?.buffer ?? "";
   const last = dsky?.last ?? null;
   let { verb, noun } = parseDskyBuffer(buffer);
@@ -83,7 +85,7 @@ export function Dsky({ dsky, craft, uplink, armed, onKey }: Props) {
             <button
               key={k}
               type="button"
-              className={`key ${k === "#" ? "key-pro" : ""} ${k === "*" ? "key-clr" : ""}`}
+              className={`key ${k === "#" ? "key-pro" : ""} ${k === "*" ? "key-clr" : ""} ${pressed === k ? "is-pressed" : ""}`}
               onPointerDown={(e) => {
                 e.preventDefault();
                 onKey(k);

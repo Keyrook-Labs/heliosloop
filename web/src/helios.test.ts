@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEMO_RESCUE, demoRequested, runDemo, type DemoDriver } from "./lib/demo";
+import { Foley, foleySpec, QUINDAR_INTRO_HZ, QUINDAR_MS, QUINDAR_OUTRO_HZ, type AudioCtxLike } from "./lib/foley";
 import { applyDskyKey, isValidCode, parseDskyBuffer, segmentsFor, VALID_CODES } from "./lib/dsky";
 import { dtmfFrequencies, isDtmfKey, KEYPAD, keyFromKeyboard } from "./lib/dtmf";
 import { SimRelay } from "./lib/relay";
@@ -292,6 +294,162 @@ describe("browser ConversationRelay emulator", () => {
     relay.dtmf("4");
     expect(sent[2]).toEqual({ type: "dtmf", digit: "4" });
   });
+
+  it("reports busy through speech and until the queue drains", async () => {
+    const { relay } = rig();
+    expect(relay.busy).toBe(false);
+    relay.receive({ type: "text", token: "Copy.", last: true });
+    expect(relay.busy).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(relay.busy).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------- foley
+function fakeCtx() {
+  const log: { kind: string; hz?: number; at?: number }[] = [];
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  const ctx: AudioCtxLike = {
+    currentTime: 10,
+    sampleRate: 48000,
+    state: "running",
+    destination: {},
+    createGain: () => ({ gain: param(), connect() {} }),
+    createOscillator: () => {
+      const o = {
+        type: "",
+        frequency: { value: 0 },
+        connect() {},
+        start: (t: number) => log.push({ kind: "osc", hz: o.frequency.value, at: t }),
+        stop() {},
+      };
+      return o;
+    },
+    createBuffer: (_c: number, len: number) => {
+      const d = new Float32Array(len);
+      return { getChannelData: () => d };
+    },
+    createBufferSource: () => ({ buffer: null, connect() {}, start: (t: number) => log.push({ kind: "noise", at: t }) }),
+    createBiquadFilter: () => ({ type: "", frequency: { value: 0 }, Q: { value: 0 }, connect() {} }),
+  };
+  return { ctx, log };
+}
+
+describe("NASA Quindar + DSKY foley", () => {
+  it("uses the Apollo Quindar pair: 2525 Hz intro, 2475 Hz outro, 250 ms each", () => {
+    expect(QUINDAR_INTRO_HZ).toBe(2525);
+    expect(QUINDAR_OUTRO_HZ).toBe(2475);
+    expect(QUINDAR_MS).toBe(250);
+    expect(foleySpec("quindar-intro")).toMatchObject({ kind: "tone", hz: 2525, ms: 250 });
+    expect(foleySpec("quindar-outro")).toMatchObject({ kind: "tone", hz: 2475, ms: 250 });
+  });
+
+  it("models the DSKY micro-switch and loop relay as short band-passed clicks", () => {
+    for (const cue of ["dsky-click", "relay-click"] as const) {
+      const spec = foleySpec(cue);
+      expect(spec.kind).toBe("click");
+      if (spec.kind !== "click") continue;
+      expect(spec.bursts.length).toBeGreaterThanOrEqual(2);
+      for (const b of spec.bursts) expect(b.ms).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it("stays silent until a user gesture unlocks it, and never creates a context early", () => {
+    const { ctx, log } = fakeCtx();
+    const factory = vi.fn(() => ctx);
+    const f = new Foley(factory);
+    expect(f.play("quindar-intro")).toBe(false);
+    expect(factory).not.toHaveBeenCalled();
+    f.unlock();
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(f.play("quindar-intro")).toBe(true);
+    expect(log).toEqual([{ kind: "osc", hz: 2525, at: 10 }]);
+  });
+
+  it("mute gating silences every cue", () => {
+    const { ctx, log } = fakeCtx();
+    const f = new Foley(() => ctx);
+    f.unlock();
+    f.setMuted(true);
+    for (const cue of ["quindar-intro", "quindar-outro", "dsky-click", "relay-click"] as const) expect(f.play(cue)).toBe(false);
+    expect(f.transmit()).toBe(false);
+    expect(log).toEqual([]);
+    f.setMuted(false);
+    expect(f.play("dsky-click")).toBe(true);
+    expect(log.every((l) => l.kind === "noise")).toBe(true);
+  });
+
+  it("transmit keys intro then outro after the hold", () => {
+    const { ctx, log } = fakeCtx();
+    const f = new Foley(() => ctx);
+    f.unlock();
+    expect(f.transmit(400)).toBe(true);
+    expect(log.map((l) => l.hz)).toEqual([2525, 2475]);
+    expect(log[1].at! - log[0].at!).toBeCloseTo(0.65, 5);
+  });
+
+  it("fails closed when WebAudio is unavailable", () => {
+    const f = new Foley(() => null);
+    f.unlock();
+    expect(f.canPlay()).toBe(false);
+    expect(f.play("relay-click")).toBe(false);
+  });
+});
+
+// ------------------------------------------------------- judge demo
+describe("one-click rescue walkthrough", () => {
+  it("flies the full rescue in order", () => {
+    const flat = DEMO_RESCUE.map((s) => (s.kind === "say" ? `say:${s.text}` : s.kind === "keys" ? `keys:${s.seq}` : s.kind));
+    const at = (needle: string) => flat.findIndex((x) => x.includes(needle));
+    expect(flat[0]).toBe("open");
+    expect(at("cutin")).toBeGreaterThan(0);
+    expect(at("cutin")).toBeLessThan(at("keys:2102#"));
+    expect(at("keys:2102#")).toBeLessThan(at("keys:2508#"));
+    expect(at("keys:2508#")).toBeLessThan(at("adaptateur"));
+    expect(at("adaptateur")).toBeLessThan(at("allumage"));
+    expect(at("allumage")).toBeLessThan(at("gimbal"));
+    expect(at("gimbal")).toBeLessThan(at("keys:3742#"));
+    expect(flat.filter((x) => x.startsWith("keys:")).at(-1)).toBe("keys:3742#");
+  });
+
+  it("drives a driver step by step and reports captions", async () => {
+    const calls: string[] = [];
+    const caps: string[] = [];
+    const d: DemoDriver = {
+      open: () => calls.push("open"),
+      setPace: (c) => calls.push(`pace:${c}`),
+      cutIn: () => calls.push("cutin"),
+      say: (t) => calls.push(`say:${t}`),
+      keys: async (k) => void calls.push(`keys:${k}`),
+      idle: async () => {},
+      wait: async () => {},
+      caption: (t, i, n) => caps.push(`${i}/${n} ${t}`),
+    };
+    expect(await runDemo(DEMO_RESCUE, d)).toBe(true);
+    expect(calls[0]).toBe("open");
+    expect(calls.at(-1)).toBe("keys:3742#");
+    expect(caps.at(-1)).toMatch(/^(\d+)\/\1 V37 N42/);
+  });
+
+  it("stops when cancelled", async () => {
+    const calls: string[] = [];
+    let n = 0;
+    const d = { open() {}, setPace() {}, cutIn() {}, say: (t: string) => void calls.push(t), keys: async () => {}, idle: async () => {}, wait: async () => {}, caption() {} };
+    expect(await runDemo(DEMO_RESCUE, d, () => ++n > 4)).toBe(false);
+    expect(calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("auto-runs only for ?demo=1", () => {
+    expect(demoRequested("?demo=1")).toBe(true);
+    expect(demoRequested("?key=abc&demo=1")).toBe(true);
+    expect(demoRequested("?demo=0")).toBe(false);
+    expect(demoRequested("")).toBe(false);
+  });
+
+  it("keeps OS speech muted while the demo runs (App never unmutes it)", () => {
+    expect(appSrc).toContain("const [osVoiceOn, setOsVoiceOn] = useState(false)");
+    expect(appSrc).not.toMatch(/voice\.setMuted\(false\)/);
+  });
 });
 
 // --------------------------------------------------------- CSS hygiene
@@ -347,6 +505,16 @@ describe("anti-AI-slop CSS hygiene", () => {
       if (r === "50%") continue;
       expect(parseFloat(r), `radius ${r}`).toBeLessThanOrEqual(7);
     }
+  });
+
+  it("renders recessed CRT glass with subtle scanlines and a top-left reflection", () => {
+    expect(css).toMatch(/\.crt-glass::before\s*{[^}]*opacity:\s*0\.08/);
+    expect(css).toContain("linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, transparent 32%)");
+    expect(css).toContain("rgba(0, 0, 0, 0.82)");
+  });
+
+  it("gives keycaps a specular rim and a crisp drop", () => {
+    expect(css).toContain("--keycap: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 0 rgba(0, 0, 0, 0.45)");
   });
 
   it("locks the page itself against scrolling", () => {

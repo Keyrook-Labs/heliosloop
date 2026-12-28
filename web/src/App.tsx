@@ -4,7 +4,9 @@ import { FlightStrip } from "./components/FlightStrip";
 import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { TelemetryCRT } from "./components/TelemetryCRT";
+import { DEMO_RESCUE, demoRequested, runDemo } from "./lib/demo";
 import { isDtmfKey, keyFromKeyboard, playDtmf } from "./lib/dtmf";
+import { Foley } from "./lib/foley";
 import { ConsoleFeed, SimRelay, wsBase, type SpeechState } from "./lib/relay";
 import { ScopeDriver } from "./lib/scope";
 import { OsVoice } from "./lib/speech";
@@ -46,7 +48,7 @@ const VOICE_CUES: Record<number, Cue[]> = {
 const LOOP_VOICE: Record<number, string> = {
   1: "en-US-Neural2-F",
   2: "en-US-Neural2-D",
-  3: "en-US-Neural2-C ↔ fr-FR-Neural2-B",
+  3: "en-US-Neural2-C ↔ fr-FR-Neural2-A",
   4: "en-US-Neural2-A",
 };
 
@@ -65,7 +67,9 @@ function agcCues(c: Craft): Cue[] {
 function hex(n: number): string {
   const b = new Uint8Array(Math.ceil(n / 2));
   crypto.getRandomValues(b);
-  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("").slice(0, n);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, n);
 }
 
 function callerId(): string {
@@ -94,9 +98,15 @@ export default function App() {
   const [callState, setCallState] = useState("");
   const [ringTo, setRingTo] = useState("");
   const [uplink, setUplink] = useState(false);
+  const [demo, setDemo] = useState("");
+  const [pressedKey, setPressedKey] = useState("");
+  const pressTimer = useRef<number>(0);
+  const demoRunning = demo !== "" && !demo.startsWith("DEMO COMPLETE");
 
   const voice = useMemo(() => new OsVoice(), []);
   const scope = useMemo(() => new ScopeDriver(), []);
+  const foley = useMemo(() => new Foley(), []);
+  const demoRef = useRef<{ cancelled: boolean } | null>(null);
   const relayRef = useRef<SimRelay | null>(null);
   const feedRef = useRef<ConsoleFeed | null>(null);
   const callRef = useRef<VoiceCall | null>(null);
@@ -119,6 +129,17 @@ export default function App() {
       .then((h: Health) => setHealth(h))
       .catch(() => setHealth(null));
   }, []);
+
+  // WebAudio foley stays silent until the operator's first gesture.
+  useEffect(() => {
+    const unlock = () => foley.unlock();
+    window.addEventListener("pointerdown", unlock, { once: true, capture: true });
+    window.addEventListener("keydown", unlock, { once: true, capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
+  }, [foley]);
 
   useEffect(() => {
     if (!notice) return;
@@ -209,13 +230,17 @@ export default function App() {
   const pressKey = useCallback(
     (k: string) => {
       if (!isDtmfKey(k)) return;
+      foley.play("dsky-click");
       playDtmf(k);
+      setPressedKey(k);
+      window.clearTimeout(pressTimer.current);
+      pressTimer.current = window.setTimeout(() => setPressedKey(""), 120);
       scope.pushTone("dtmf", performance.now(), 140);
       if (modeRef.current === "sim" && relayRef.current) relayRef.current.dtmf(k);
       else if (modeRef.current === "twilio" && callRef.current) callRef.current.sendDigits(k);
       else setNotice(modeRef.current === "twilio" ? "KEYPAD ROUTES TO YOUR PHONE · DIAL IN FIRST" : "OPEN THE FLIGHT LOOP FIRST");
     },
-    [scope],
+    [scope, foley],
   );
 
   const sayOnLoop = useCallback(
@@ -226,10 +251,11 @@ export default function App() {
         setNotice("OPEN THE FLIGHT LOOP TO TALK FROM THE CONSOLE");
         return;
       }
+      foley.transmit();
       scope.pushText(t, "caller", performance.now());
       relayRef.current.prompt(t);
     },
-    [scope],
+    [scope, foley],
   );
 
   const runCue = useCallback(
@@ -283,23 +309,26 @@ export default function App() {
     rec.lang = r.lang;
     rec.interimResults = false;
     rec.maxAlternatives = 1;
+    foley.play("quindar-intro");
     rec.onresult = (e) => {
       const text = Array.from(e.results)
         .map((res) => res[0]?.transcript ?? "")
         .join(" ");
-      sayOnLoop(text);
+      relayRef.current?.prompt(text.trim());
+      if (text.trim()) scope.pushText(text.trim(), "caller", performance.now());
     };
     rec.onend = () => setListening(false);
     rec.onerror = () => setListening(false);
     recogRef.current = rec;
     rec.start();
     setListening(true);
-  }, [sayOnLoop]);
+  }, [foley, scope]);
 
   const stopTalk = useCallback(() => {
+    if (recogRef.current) foley.play("quindar-outro");
     recogRef.current?.stop();
     recogRef.current = null;
-  }, []);
+  }, [foley]);
 
   const resetMission = useCallback(async () => {
     const id = csRef.current.view?.session.id;
@@ -358,6 +387,70 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [pressKey]);
 
+  // Loop relay clack whenever the active comm loop changes (key, voice or DTMF).
+  const lastLoop = useRef(loop);
+  useEffect(() => {
+    if (lastLoop.current !== loop) foley.play("relay-click");
+    lastLoop.current = loop;
+  }, [loop, foley]);
+
+  const stopDemo = useCallback(() => {
+    if (demoRef.current) demoRef.current.cancelled = true;
+    demoRef.current = null;
+    setDemo("");
+  }, []);
+
+  const runRescueDemo = useCallback(async () => {
+    if (demoRef.current) return stopDemo();
+    const token = { cancelled: false };
+    demoRef.current = token;
+    const quiet = async (quietMs: number) => {
+      const end = performance.now() + 30000;
+      let since = 0;
+      while (!token.cancelled && performance.now() < end) {
+        const busy = Boolean(relayRef.current?.busy);
+        if (busy) since = 0;
+        else if (!since) since = performance.now();
+        else if (performance.now() - since >= quietMs) return;
+        await sleep(100);
+      }
+    };
+    const ok = await runDemo(
+      DEMO_RESCUE,
+      {
+        open: openFlightLoop,
+        setPace: (cps) => {
+          if (relayRef.current) relayRef.current.cps = cps;
+        },
+        cutIn,
+        say: sayOnLoop,
+        keys: async (seq) => {
+          for (const k of seq) {
+            if (token.cancelled) return;
+            pressKey(k);
+            await sleep(180);
+          }
+        },
+        idle: quiet,
+        wait: async (ms) => void (await sleep(ms)),
+        caption: (text, i, total) => setDemo(`DEMO ${i}/${total} · ${text}`),
+      },
+      () => token.cancelled,
+    );
+    if (demoRef.current === token) {
+      demoRef.current = null;
+      setDemo(ok ? "DEMO COMPLETE · " + (csRef.current.view?.craft.outcome_label ?? "") : "");
+      if (ok) window.setTimeout(() => setDemo((d) => (d.startsWith("DEMO COMPLETE") ? "" : d)), 6000);
+    }
+  }, [openFlightLoop, cutIn, sayOnLoop, pressKey, stopDemo]);
+
+  // ?demo=1 runs the rescue walkthrough once on load.
+  useEffect(() => {
+    if (!demoRequested(location.search)) return;
+    const t = window.setTimeout(() => void runRescueDemo(), 900);
+    return () => window.clearTimeout(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Automation hook for demo recording and screenshot capture.
   useEffect(() => {
     (window as unknown as { heliosLoop: unknown }).heliosLoop = {
@@ -374,9 +467,13 @@ export default function App() {
         if (relayRef.current) relayRef.current.cps = cps;
       },
       speaking: () => Boolean(relayRef.current?.speaking),
+      busy: () => Boolean(relayRef.current?.busy),
+      demo: runRescueDemo,
+      demoRunning: () => demoRef.current !== null,
+      foley: () => ({ unlocked: foley.isUnlocked, muted: foley.muted }),
       state: () => csRef.current,
     };
-  }, [openFlightLoop, sayOnLoop, pressKey, cutIn]);
+  }, [openFlightLoop, sayOnLoop, pressKey, cutIn, runRescueDemo, foley]);
 
   useEffect(() => () => closeAll(), [closeAll]);
 
@@ -409,7 +506,7 @@ export default function App() {
     }
   }
 
-  const cues = loop === 4 ? agcCues(craft) : VOICE_CUES[loop] ?? [];
+  const cues = loop === 4 ? agcCues(craft) : (VOICE_CUES[loop] ?? []);
   const loopInfo = LOOPS.find((l) => l.n === loop)!;
   const provider = (view?.session.provider ?? health?.provider ?? "mock").toUpperCase();
 
@@ -447,7 +544,7 @@ export default function App() {
           <section className="panel handset" aria-label="Handset transport">
             <header className="panel-label">
               <span>HANDSET TRANSPORT</span>
-              <span className="panel-label-right mono">{notice || (listening ? "MIC HOT · RELEASE TO SEND" : "")}</span>
+              <span className={`panel-label-right mono ${demo && !notice ? "demo-caption" : ""}`}>{notice || (listening ? "MIC HOT · RELEASE TO SEND" : demo)}</span>
             </header>
             <div className="transport">
               <button type="button" className={`tbtn ${mode === "sim" ? "lit-green" : ""}`} onClick={openFlightLoop}>
@@ -458,13 +555,7 @@ export default function App() {
                 <span className="tbtn-top">PSTN · WEBRTC</span>
                 <span className="tbtn-main">Via Twilio</span>
               </button>
-              <button
-                type="button"
-                className={`tbtn ${listening ? "lit-amber" : ""}`}
-                onPointerDown={startTalk}
-                onPointerUp={stopTalk}
-                onPointerLeave={() => listening && stopTalk()}
-              >
+              <button type="button" className={`tbtn ${listening ? "lit-amber" : ""}`} onPointerDown={startTalk} onPointerUp={stopTalk} onPointerLeave={() => listening && stopTalk()}>
                 <span className="tbtn-top">PTT</span>
                 <span className="tbtn-main">Hold to Talk</span>
               </button>
@@ -517,9 +608,12 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <span>LINK {mode === "sim" ? "WS/SIM ⇄ RELAY EMULATOR" : "STANDBY"}</span>
+                  <span>LINK {mode === "sim" ? "WS/SIM" : "STANDBY"}</span>
                   <span>ENGINE {provider}</span>
                   <span>OS VOICE {osVoiceOn ? "ON" : "MUTED"}</span>
+                  <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={() => void runRescueDemo()} title="Auto-play the full rescue over the live WebSocket">
+                    {demoRunning ? "Stop demo" : "Demo rescue ▶"}
+                  </button>
                 </>
               )}
             </div>
@@ -561,7 +655,7 @@ export default function App() {
               <span>AGC-71 DSKY · LOOP 4</span>
               <span className="panel-label-right mono">VERB NOUN PRO · # CONFIRMS · * CLEARS</span>
             </header>
-            <Dsky dsky={view?.dsky ?? null} craft={craft} uplink={uplink} armed={loop === 4 && mode !== "idle"} onKey={pressKey} />
+            <Dsky dsky={view?.dsky ?? null} craft={craft} uplink={uplink} armed={loop === 4 && mode !== "idle"} pressed={pressedKey} onKey={pressKey} />
           </section>
 
           <section className="panel cues" aria-label="Loop cues">
@@ -587,7 +681,7 @@ export default function App() {
             <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} />
             <ProcedureLedger craft={craft} learned={view?.learned ?? []} />
           </div>
-          <ProtocolInspector open={inspector} wire={cs.wire} onClose={() => setInspector(false)} />
+          <ProtocolInspector open={inspector} wire={cs.wire} onClose={() => setInspector(false)} onDemo={() => void runRescueDemo()} demoRunning={demoRunning} />
         </div>
       </main>
     </div>

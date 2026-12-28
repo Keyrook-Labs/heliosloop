@@ -1,7 +1,8 @@
 """Capture 1280x800 console screenshots (crisis + rescue) with headless Chrome over CDP.
 
 Starts uvicorn on a free port with a throwaway SQLite DB, drives the browser
-simulator through ``window.heliosLoop``, writes PNGs, then stops everything.
+simulator through ``window.heliosLoop`` (crisis) and the ``?demo=1`` rescue
+walkthrough (splashdown), writes PNGs, then stops everything.
 
     .venv/bin/python scripts/capture_screenshots.py [out_dir]
 
@@ -124,29 +125,26 @@ async def drive(port: int, cdp_port: int, out: Path) -> None:
         report = await cdp.js(OVERFLOW_JS)
         print("crisis layout:", json.dumps(report))
         await cdp.shot(out / "screenshot-crisis.png")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.setPace(80)")
-        await cdp.js("window.heliosLoop.keys('4')")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.keys('2102#')")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.keys('2508#')")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.say('CAPCOM, FLIGHT.')")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.say(\"Claire, respire. Construis l'adaptateur pour les cartouches.\")")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.say(\"Helios, êtes-vous prêts pour l'allumage TEI ?\")")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.keys('4')")
-        await cdp.idle()
-        await cdp.js("window.heliosLoop.keys('3742#')")
-        await cdp.idle(quiet_ms=1500)
+        # Rescue: reload with ?demo=1 so the one-click judge walkthrough flies the
+        # whole sequence over the live WebSocket, then capture the end state.
+        await cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/?demo=1")
+        await asyncio.sleep(2.5)
+        await cdp.js("document.fonts.ready.then(() => true)")
+        end = time.time() + 10
+        while time.time() < end and not await cdp.js("Boolean(window.heliosLoop && window.heliosLoop.demoRunning())"):
+            await asyncio.sleep(0.2)
+        started = time.time()
+        end = started + 240
+        while time.time() < end and await cdp.js("Boolean(window.heliosLoop && window.heliosLoop.demoRunning())"):
+            await asyncio.sleep(0.5)
+        print(f"demo walkthrough took {time.time() - started:.1f}s")
         await asyncio.sleep(1.0)
         report = await cdp.js(OVERFLOW_JS)
         print("rescue layout:", json.dumps(report))
         state = await cdp.js("window.heliosLoop.state().view && window.heliosLoop.state().view.craft.outcome")
         print("outcome:", state)
+        if state != "splashdown":
+            raise RuntimeError(f"demo walkthrough ended with outcome {state!r}")
         await cdp.shot(out / "screenshot-console.png")
 
 
