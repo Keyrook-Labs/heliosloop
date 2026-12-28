@@ -6,6 +6,8 @@
 
 ![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL](docs/screenshot-console.png)
 
+![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held at 7.18°/s on the FDAI, GNC reading back V37 N41 and the DSKY prompting for it](docs/screenshot-scenario2.png)
+
 ![Flight Director debrief for a Scenario 02 rescue: recovery grade, initial and final telemetry margins, checklist with V37 N41, chronological audit and ConversationRelay wire counts, with Print A4 and Copy Mission Log](docs/screenshot-debrief.png)
 
 ## New in v1.3

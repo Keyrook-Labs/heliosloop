@@ -7,6 +7,8 @@
 
 ![Rescue](screenshot-console.png)
 
+![Scenario 02 crisis](screenshot-scenario2.png)
+
 ![Flight Director debrief](screenshot-debrief.png)
 
 ## New in v1.3
@@ -37,7 +39,7 @@ The console ties the voice loop to the hardware. Click a procedure step or a TEI
 
 ## How we built it
 
-- **Twilio ConversationRelay** with `reportInputDuringAgentSpeech="any"`, `dtmfDetection`, interruptible speech, `en-US` and `fr-FR` `<Language>` elements and Google Neural2 voices (`en-US-Neural2-F/D/A/C` for EECOM, FIDO, AGC and CAPCOM; female `fr-FR-Neural2-A` for Claire in French). Each loop gets its own voice through `config` frames. Claire's switch uses `language` frames. Hardware cues go out as `play` frames.
+- **Twilio ConversationRelay** with `reportInputDuringAgentSpeech="any"`, `dtmfDetection`, interruptible speech, `en-US` and `fr-FR` `<Language>` elements and Google Neural2 voices (`en-US-Neural2-F/J/D/A/C` for EECOM, GNC, FIDO, AGC and CAPCOM; female `fr-FR-Neural2-A` for Claire in French). Each loop gets its own voice through `config` frames. Claire's switch uses `language` frames. Hardware cues go out as `play` frames.
 - **FastAPI + SQLite WAL**, one worker. Signed TwiML and signed WebSocket handshakes (HMAC-SHA1), a rate-limited Voice SDK token endpoint, and key-gated outbound dialing.
 - **A deterministic spacecraft engine** (fixed-step integration, one spacecraft class per scenario), a deterministic intent layer, and a server-side debrief built from MET-stamped events rather than from anything the browser remembers. The LLM (Claude Haiku 4.5 or GPT-4.1 mini, optional) only words the replies, so the game can't be talked out of its rules and runs fully offline in `mock` mode.
 - **A React 19 console** styled after a 1971 MOCR flight director station: backlit sculpted comm-loop push buttons, an electroluminescent 7-segment DSKY with recessed acrylic annunciator lamps, a phosphor CRT behind a machined bezel with telemetry and a free-return trajectory scope, ivory flight-strip cardstock in a metal holder rail, and a protocol inspector. Its built-in simulator speaks the same ConversationRelay protocol, so the browser and the phone run the same code path.
