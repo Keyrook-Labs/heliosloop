@@ -16,17 +16,17 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import crew
-from .audit import audit_filename, build_audit, configured_secrets
+from .audit import audit_filename, build_audit, configured_secrets, mask_call_sid, redact_text
 from .config import Settings
 from .db import Store
 from .debrief import build_debrief
 from .llm import DialogueEngine
-from .relay import AppContext, ConsoleHub, FlightLoopSession, fresh_wire_stats
+from .relay import AppContext, ConsoleHub, FlightLoopSession, console_frame, fresh_wire_stats
 from .scenarios import craft_from_dict, new_craft, parse_scenario
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:
@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ctx = AppContext(settings=settings, store=store, hub=ConsoleHub(), engine=DialogueEngine(settings))
     token_limiter = RateLimiter(settings.token_rate_per_min)
     outbound_limiter = RateLimiter(settings.outbound_rate_per_min)
+    copilot_limiter = RateLimiter(20)  # authorization attempts per client per minute
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -95,6 +96,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def session_needs_key(session_id: str) -> bool:
         return not session_id.startswith("SIM-")
+
+    def resolve(session_id: str) -> str:
+        """The console names a live call by an opaque ref; map it back to the CallSid."""
+        if session_id.startswith("CALL-"):
+            return store.session_for_ref(session_id) or session_id
+        return session_id
+
+    def console_id(session_id: str) -> str:
+        return session_id if session_id.startswith("SIM-") else store.console_ref(session_id)
 
     def load_mission(session_id: str) -> dict[str, Any]:
         """A session's spacecraft, caller and wire counters, from memory if it is live."""
@@ -148,7 +158,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/twiml/after")
     async def twiml_after(request: Request) -> Response:
         form = await request.form()
-        check_twilio(request, {k: str(v) for k, v in form.items()})
+        params = {k: str(v) for k, v in form.items()}
+        check_twilio(request, params)
+        if params.get("ErrorCode") or params.get("ErrorMessage"):
+            log.warning(
+                "conversation relay error on /twiml/after: code=%s msg=%s",
+                params.get("ErrorCode", ""),
+                redact_text(params.get("ErrorMessage", ""), configured_secrets(settings)),
+            )
+            return Response(
+                content=(
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    "<Response><Say>Helios Flight Control. The voice relay dropped unexpectedly. "
+                    "Please redial or check the flight console to resume telemetry.</Say><Hangup/></Response>"
+                ),
+                media_type="application/xml",
+            )
         return Response(
             content='<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>',
             media_type="application/xml",
@@ -193,35 +218,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             sid = await asyncio.to_thread(_dial)
         except Exception as exc:
-            log.warning("outbound call failed: %s", exc)
+            log.warning("outbound call failed: %s", redact_text(str(exc), configured_secrets(settings)))
             return JSONResponse({"error": "Twilio rejected the call"}, status_code=502)
-        return JSONResponse({"ok": True, "call_sid": sid})
+        return JSONResponse({"ok": True, "call_sid": mask_call_sid(sid)})
 
     @app.get("/api/sessions/{session_id}")
     async def get_session(session_id: str, request: Request) -> dict[str, Any]:
+        session_id = resolve(session_id)
         if session_needs_key(session_id) and not console_key_ok(request.headers, []):
             raise HTTPException(401, "console key required")
         live = ctx.sessions.get(session_id)
         if live:
-            return {**live.view(), "transcript": store.transcript(session_id), "live": True}
+            return live.console({**live.view(), "transcript": store.transcript(session_id), "live": True})
         row = store.load_session(session_id)
         if not row:
             raise HTTPException(404, "unknown session")
         craft = craft_from_dict(row["state"].get("craft", {}))
-        return {
+        view = {
             "session": {"id": session_id, "mode": row["mode"], "caller_id": row["caller_id"]},
             "craft": craft.to_dict(),
             "loop": row["state"].get("loop", 1),
             "transcript": store.transcript(session_id),
             "live": False,
         }
+        return console_frame(view, session_id, console_id(session_id), configured_secrets(settings))
 
     @app.get("/api/sessions/{session_id}/debrief")
     async def get_debrief(session_id: str, request: Request) -> dict[str, Any]:
+        session_id = resolve(session_id)
         if session_needs_key(session_id) and not console_key_ok(request.headers, []):
             raise HTTPException(401, "console key required")
         m = load_mission(session_id)
-        return build_debrief(session_id=session_id, transport=m["transport"], craft=m["craft"], events=store.events(session_id), wire=m["wire"])
+        record = build_debrief(session_id=session_id, transport=m["transport"], craft=m["craft"], events=store.events(session_id), wire=m["wire"])
+        return {**record, "session_id": console_id(session_id)}
 
     @app.get("/api/sessions/{session_id}/audit")
     async def get_audit(session_id: str, request: Request) -> Response:
@@ -230,6 +259,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if request.headers.get("x-console-api-key"):
                 raise HTTPException(403, "invalid console key")
             raise HTTPException(401, "console key required")
+        session_id = resolve(session_id)
         document = build_audit(
             session_id=session_id,
             events=store.events(session_id),
@@ -247,6 +277,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/sessions/{session_id}/reset")
     async def reset_session(session_id: str, request: Request) -> dict[str, Any]:
+        session_id = resolve(session_id)
         if session_needs_key(session_id) and not console_key_ok(request.headers, []):
             raise HTTPException(401, "console key required")
         live = ctx.sessions.get(session_id)
@@ -258,12 +289,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "unknown session")
         craft = new_craft(row["state"].get("craft", {}).get("scenario", 1))
         state = {**row["state"], "craft": asdict(craft)}
-        state.update(loop=1, claire_rattled=True, claire_lang="en-US", claire_contacts=0, learned=[], wire=fresh_wire_stats())
+        state.update(loop=1, claire_rattled=True, claire_lang="en-US", claire_contacts=0, learned=[], authz={}, wire=fresh_wire_stats())
         store.save_session(session_id, row["caller_id"], row["mode"], state, "active")
         store.add_event(session_id, "reset", {"wire_id": store.last_wire_id(session_id)})
         return {"ok": True, "live": False, "craft": craft.to_dict()}
 
+    # ---------------------------------------------------- second authorizer
+    def copilot_session(token: str) -> FlightLoopSession:
+        for s in ctx.sessions.values():
+            if s.copilot_token and hmac.compare_digest(s.copilot_token.encode(), token.encode()):
+                return s
+        raise HTTPException(404, "this co-pilot link has expired")
+
+    @app.post("/api/sessions/{session_id}/copilot")
+    async def create_copilot(session_id: str, request: Request) -> dict[str, str]:
+        """Turn on two-person mode and mint the second authorizer's link."""
+        session_id = resolve(session_id)
+        if session_needs_key(session_id):
+            # A live call's burn is never open to strangers: like outbound dialing, a key must be set.
+            if not settings.console_api_key:
+                raise HTTPException(403, "co-pilot links for live calls need CONSOLE_API_KEY")
+            if not console_key_ok(request.headers, []):
+                raise HTTPException(401, "console key required")
+        live = ctx.sessions.get(session_id)
+        if not live or live.craft.scenario != 1:
+            raise HTTPException(404, "no live Scenario 01 session")
+        token = await live.require_second_authorizer()
+        path = f"/?copilot={token}"
+        # With a public origin configured, the link also works on the second person's phone.
+        return {"token": token, "path": path, "url": settings.public_base_url + path if settings.public_base_url else ""}
+
+    @app.get("/api/copilot/{token}")
+    async def get_copilot(token: str) -> JSONResponse:
+        return JSONResponse(copilot_session(token).copilot_view(), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/copilot/{token}/authorize")
+    async def post_copilot(token: str, request: Request) -> JSONResponse:
+        if not copilot_limiter.allow(_client_ip(request)):
+            return JSONResponse({"error": "rate limited"}, status_code=429, headers={"Retry-After": "60"})
+        live = copilot_session(token)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            body = None
+        body = body if isinstance(body, dict) else {}
+        refusal = await live.authorize_copilot(str(body.get("digits", "")), str(body.get("snapshot_id", ""))[:40])
+        view = live.copilot_view()
+        return JSONResponse({"ok": not refusal, "error": refusal, **view}, status_code=409 if refusal else 200)
+
     # ----------------------------------------------------------- websockets
+    notices: set[asyncio.Task] = set()
+
+    def announce_hangup(session: FlightLoopSession) -> None:
+        """Tell watching consoles the call is over. Its own task: this socket's may already be cancelled."""
+        task = asyncio.create_task(session.broadcast({"type": "hangup"}))
+        notices.add(task)
+        task.add_done_callback(notices.discard)
+
     async def run_relay(ws: WebSocket, transport: str) -> None:
         async def send(frame: dict[str, Any]) -> None:
             await ws.send_text(json.dumps(frame))
@@ -286,7 +368,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except WebSocketDisconnect:
             pass
         finally:
+            current = ctx.sessions.get(session.session_id) is session  # not replaced by a reconnect
             session.stop()
+            if current:
+                announce_hangup(session)
 
     @app.websocket("/ws/relay")
     async def ws_relay(ws: WebSocket) -> None:
@@ -309,6 +394,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.websocket("/ws/console/{session_id}")
     async def ws_console(ws: WebSocket, session_id: str) -> None:
         protos = [p.strip() for p in ws.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+        session_id = resolve(session_id)
         if (session_id == "live" or session_needs_key(session_id)) and not console_key_ok(ws.headers, protos):
             await ws.close(code=1008)
             return
@@ -317,11 +403,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ctx.hub.add(session_id, ws)
         try:
             if session_id == "live":
-                await ws.send_json({"type": "live_hello", "sessions": [s.view() for s in ctx.sessions.values()]})
+                await ws.send_json({"type": "live_hello", "sessions": [s.console(s.view()) for s in ctx.sessions.values()]})
             else:
                 live = ctx.sessions.get(session_id)
                 if live:
-                    await ws.send_json({"type": "snapshot", "session_id": session_id, **live.view(), "transcript": store.transcript(session_id)})
+                    await ws.send_json(live.console({"type": "snapshot", "session_id": session_id, **live.view(), "transcript": store.transcript(session_id)}))
             while True:
                 msg = await ws.receive_text()
                 if msg == "ping":

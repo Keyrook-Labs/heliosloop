@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .orders import hold_line, negated_order
 from .scenarios import ALL_CODES
 
 
@@ -170,10 +171,7 @@ _ISOLATE_VERB = r"(?:isolat\w*|isole[zr]?|close[sd]?|closing|shut\w*|secure[sd]?
 _QUAD_C = re.compile(r"\b(?:manifold|quad|collecteur)[\s-]*(?:c|see|sea|charlie)\b|\bc[\s-]+(?:manifold|quad)\b|\bcharlie\b", re.I)
 _OTHER_QUAD = re.compile(r"\b(?:manifold|quad|collecteur)[\s-]*(alpha|alfa|bravo|delta|a|b|d)\b", re.I)
 _ANY_QUAD = re.compile(r"\b(?:manifold|quad|collecteur|jet|thruster)\b", re.I)
-_NEGATED = re.compile(
-    rf"\b(?:don'?t|do not|belay|hold off on|negative on)\b[^.!?;,]{{0,24}}?\b{_ISOLATE_VERB}\b|\bn(?:e\s+|')(?:isol|ferm|coup)\w*\s+pas\b", re.I
-)
-_QUESTION = re.compile(r"^\W*(?:should|shall|do (?:we|i)|is|are|why|what|which|would|if)\b", re.I)
+_QUESTION = re.compile(r"^\W*(?:should|shall|do (?:we|i)|is|are|why|what|which|would|if|faut[- ]il|est[- ]ce que)\b", re.I)
 
 
 def quad_named(text: str) -> str:
@@ -186,7 +184,7 @@ def classify_rcs(loop: int, text: str) -> str:
     if loop not in (1, 2, 3):
         return "keypad_only"
     t = text or ""
-    if _NEGATED.search(t):
+    if negated_order(t):
         return "hold"
     if re.search(rf"\b{_ISOLATE_VERB}\b", t, re.I) and not _QUESTION.match(t):
         if _QUAD_C.search(t):
@@ -205,6 +203,8 @@ def classify_rcs(loop: int, text: str) -> str:
 def classify(loop: int, text: str, craft: dict[str, Any]) -> str:
     if craft.get("scenario") == 2:
         return classify_rcs(loop, text)
+    if loop in (1, 2, 3) and negated_order(text):
+        return "hold"  # decided before any keyword can move the spacecraft
     if loop == 1:
         if has("recommend", text):
             return "recommend"
@@ -216,14 +216,15 @@ def classify(loop: int, text: str, craft: dict[str, Any]) -> str:
     if loop == 2:
         return "burn" if has("burn", text) else "status"
     if loop == 3:
+        is_q = bool(_QUESTION.match(text or ""))
         rig_noun = bool(re.search(r"\b(adapter|adaptateur|bypass|filtre|cartouches?|canisters?)\b", text or "", re.I))
         co2_topic = has("co2", text)
         rig_verb = has("rig", text)
-        if (co2_topic and rig_verb) or rig_noun:
+        if not is_q and ((co2_topic and rig_verb) or rig_noun):
             return "rig"
         if has("go", text):
             return "go"
-        if rig_verb and not craft.get("scrubber_rigged"):
+        if not is_q and rig_verb and not craft.get("scrubber_rigged"):
             return "rig"
         if has("calm", text):
             return "calm"
@@ -362,6 +363,8 @@ def _rcs_reply(plan: TurnPlan) -> list[Segment]:
     trend = " and climbing" if not isolated else (", coming down" if aux else ", holding")
     if plan.loop == 4:
         return [Segment("AGC. Voice not accepted on loop 4. Key verb, noun, then pound. Star clears, star on empty returns.")]
+    if plan.intent == "hold" and plan.loop == 3:
+        return [Segment(hold_line(plan.actions.get("hold", ""), plan.lang), plan.lang)]
     if plan.loop == 3:
         return [_rcs_claire(plan)]
     if plan.intent == "wrong_quad":
@@ -383,7 +386,7 @@ def _rcs_reply(plan: TurnPlan) -> list[Segment]:
         return [Segment(f"{snap}Manifold C is already closed. {_rcs_next_step(c)}")]
     if plan.intent == "hold":
         tail = f"Charlie is still firing, roll {roll} and climbing." if not isolated else f"Roll {roll}{trend}."
-        return [Segment(f"{snap}Copy, holding. {tail}")]
+        return [Segment(f"{hold_line(plan.actions.get('hold', ''))} {tail}")]
     if plan.intent == "recommend":
         return [Segment(f"{snap}{_rcs_next_step(c)}")]
     return [Segment(
@@ -426,6 +429,8 @@ def mock_reply(plan: TurnPlan, claire_rattled: bool) -> list[Segment]:
     if c.get("scenario") == 2:
         return _rcs_reply(plan)
     snap = "Copy, FLIGHT. " if plan.snap else ""
+    if plan.intent == "hold":
+        return [Segment(hold_line(plan.actions.get("hold", ""), plan.lang), plan.lang)]
     if plan.loop == 1:
         if plan.intent == "cryo":
             if c["cryo_isolated"]:
@@ -520,12 +525,44 @@ def agc_readback(result: dict[str, Any]) -> str:
     if result["kind"] in ("executed", "already"):
         spec = ALL_CODES[code]
         return f"AGC. Verb {spec['verb']}, noun {spec['noun']}. {_spoken_caps(result['message'])}"
+    if result["kind"] == "interlock" and "TWO-PERSON" in result["message"]:
+        return f"AGC. Program alarm. Two-person control. {result['missing'][0].capitalize()}."
     if result["kind"] == "interlock":
         name = "RCS transfer interlock" if code == "3741" else "TEI interlock"
         return f"AGC. Program alarm. {name}. " + ", ".join(m.title() for m in result["missing"]) + "."
     if result["kind"] == "complete":
         return "AGC. Mission closed."
     return "AGC. Operator error. Verb noun not recognized. Rekey."
+
+
+_DIGIT_WORDS = "zero one two three four five six seven eight nine".split()
+
+
+def spoken_snapshot(number: str) -> str:
+    """"042" -> "zero four two", so every TTS voice reads it digit by digit."""
+    return " ".join(_DIGIT_WORDS[int(d)] for d in number)
+
+
+def proposal_line(number: str, co2: float, bus_b: float, dv_margin: float, gimbal: int) -> str:
+    tango = spoken_snapshot(number)
+    return (
+        f"FIDO. Two-person control, FLIGHT. Snapshot Tango {tango}: cabin CO2 {co2:.1f}, Bus B {bus_b:.1f} volts, "
+        f"delta-V {dv_margin:.1f}. TEI is verb 37, noun 42, gimbal {gimbal}. Read back: confirm TEI burn, snapshot {tango}."
+    )
+
+
+def readback_line(reason: str, number: str, second_required: bool) -> str:
+    tango = spoken_snapshot(number) if number else ""
+    if not reason:
+        key = (
+            "Second authorizer, key verb 37, noun 42 and pound."
+            if second_required
+            else "To authorize, press 4 for the AGC, then verb 37, noun 42 and pound."
+        )
+        return f"FIDO. Readback matches Tango {tango}. {key}"
+    if reason == "SNAPSHOT NUMBER NOT QUOTED":
+        return f"FIDO. Quote the snapshot, FLIGHT: confirm TEI burn, snapshot {tango}."
+    return f"FIDO. Negative, FLIGHT. That is not the current snapshot. Current is Tango {tango}."
 
 
 def splashdown_line(lang: str) -> Segment:

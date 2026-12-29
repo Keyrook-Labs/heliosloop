@@ -42,6 +42,51 @@ _ACTIONS = {
 }
 
 
+def keyed_number_positions(keys: list[tuple[str, Any]]) -> set[int]:
+    """Which keypresses spell a phone number rather than loop keys or a VERB/NOUN entry.
+
+    ``keys`` holds (digit, comm loop) pairs, the loop being None when unknown. ``#``, ``*``
+    and moving on or off the DSKY end a run; switching between voice loops does not, or a
+    number keyed there would fall apart. Seven or more digits are a number, except a run
+    of loop keys 1-4 pressed off the DSKY.
+    """
+    hidden: set[int] = set()
+    run: list[int] = []
+
+    def close() -> None:
+        digits = "".join(keys[i][0] for i in run)
+        loop = keys[run[0]][1] if run else None
+        if len(digits) >= 7 and (loop == 4 or set(digits) - set("1234") or (loop is None and len(digits) >= 10)):
+            hidden.update(run)
+        run.clear()
+
+    for i, (digit, loop) in enumerate(keys):
+        if run and (digit in ("", "#", "*") or (loop == 4) != (keys[run[0]][1] == 4)):
+            close()
+        if digit and digit in "0123456789":
+            run.append(i)
+    close()
+    return hidden
+
+
+def mask_keyed_numbers(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of the events with a number keyed on the pad hidden, in the keystrokes and in the DSKY log."""
+    pressed = [i for i, e in enumerate(events) if e["type"] == "dtmf"]
+    keys = [(str(events[i]["payload"].get("digit", "")), events[i]["payload"].get("loop")) for i in pressed]
+    hidden = {pressed[n] for n in keyed_number_positions(keys)}
+    out, keyed = [], False
+    for i, e in enumerate(events):
+        if e["type"] == "dtmf":
+            if str(e["payload"].get("digit", "")) in tuple("0123456789"):
+                keyed = i in hidden  # the DSKY entries that follow, up to the next digit, are its digits
+            if i in hidden:
+                e = {**e, "payload": {**e["payload"], "digit": "\u2022"}}
+        elif e["type"] == "dsky" and keyed and e["payload"].get("code"):
+            e = {**e, "payload": {**e["payload"], "code": "\u2022" * len(str(e["payload"]["code"]))}}
+        out.append(e)
+    return out
+
+
 def since_reset(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Only the current attempt: everything after the last mission reset."""
     last = max((i for i, e in enumerate(events) if e["type"] == "reset"), default=-1)
@@ -116,6 +161,14 @@ def _audit_line(event: dict[str, Any], method: str = "") -> tuple[str, str] | No
         if p.get("action") == "wrong_manifold":
             return "GNC", f"STOPPED ISOLATION OF HEALTHY QUAD {p.get('quad', '?')}"
         return _ACTIONS.get(p.get("action", ""))
+    if kind == "snapshot":
+        return "FIDO", f"TWO-PERSON SNAPSHOT PROPOSED: {p.get('snapshot', '')}"
+    if kind == "readback_confirmed":
+        return "FLIGHT", f"STEP 1 VOICE READBACK BOUND TO {p.get('snapshot_id', '')} · HASH {p.get('hash', '')}"
+    if kind == "revoked":
+        return "FLIGHT", "HOLD CALLED: SNAPSHOT AND READBACK VOIDED"
+    if kind == "authorization":
+        return "CO-PILOT" if p.get("via") == "co-pilot" else "DSKY", f"STEP 2 DTMF AUTHORIZATION MATCHES {p.get('snapshot_id', '')} · SEAL {p.get('seal', '')}"
     if kind == "dsky":
         result = {"executed": "EXECUTED", "already": "ALREADY SET"}.get(p.get("kind", ""), "REJECTED")
         return "DSKY", f"{_vn(str(p.get('code', '')))} PRO, {result}: {p.get('message', '')}"
@@ -133,7 +186,7 @@ def build_debrief(
     wire: dict[str, float],
 ) -> dict[str, Any]:
     scenario = SCENARIOS[craft.scenario]
-    events = since_reset(events)
+    events = mask_keyed_numbers(since_reset(events))
     elapsed = max(0, int(craft.met - MET_START))
     dsky = [
         {
@@ -194,6 +247,7 @@ def build_debrief(
         if line:
             audit.append({"met": e["payload"].get("met", ""), "source": line[0], "text": line[1]})
 
+    seal = next((e["payload"] for e in reversed(events) if e["type"] == "authorization"), None)
     keystrokes, key_count = _dtmf_string(events)
     ttft_count = int(wire.get("ttft_count", 0))
     if craft.outcome == "active":
@@ -225,6 +279,7 @@ def build_debrief(
         "dtmf": keystrokes,
         "dtmf_keys": key_count,
         "barge_ins": barge_ins,
+        "authorization": {k: v for k, v in seal.items() if k != "met"} if seal else None,
         "opr_errors": craft.opr_errors,
         "wire": {
             **{k: int(wire.get(k, 0)) for k in ("in", "out", "prompt", "interrupt", "dtmf", "text", "play", "language", "config", "end")},

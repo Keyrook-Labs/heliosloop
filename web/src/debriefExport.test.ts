@@ -63,6 +63,7 @@ const CRYO: Debrief = {
   dtmf_keys: 17,
   barge_ins: [{ met: "104:12:20", speaker: "EECOM", method: "voice", duration_ms: 2400, chars: 260 }],
   opr_errors: 0,
+  authorization: null,
   wire: { in: 24, out: 103, prompt: 5, interrupt: 1, dtmf: 17, text: 83, play: 12, language: 3, config: 4, end: 1, ttft_ms_avg: 0.4, chars_rolled_back: 260 },
 };
 
@@ -106,6 +107,7 @@ const RCS: Debrief = {
   dtmf_keys: 6,
   barge_ins: [{ met: "104:12:24", speaker: "FIDO", method: "voice", duration_ms: 2400, chars: 211 }],
   opr_errors: 0,
+  authorization: null,
   wire: { in: 12, out: 90, prompt: 4, interrupt: 1, dtmf: 6, text: 69, play: 9, language: 3, config: 8, end: 1, ttft_ms_avg: 0.4, chars_rolled_back: 211 },
 };
 
@@ -340,7 +342,6 @@ describe("phone and token redaction", () => {
     "2525/2475 Hz",
     "SIM-123456789012",
     "browser:0123456789",
-    "CAabcdefabcdefabcdefabcdefabcdef",
     "CAPCOM NO-GO, EXECUTED",
   ])("leaves mission text %s alone", (text) => {
     expect(redactText(text)).toBe(text);
@@ -353,6 +354,7 @@ describe("phone and token redaction", () => {
     [FAKE_TWILIO_ACCT, SECRET_MASK],
     [FAKE_TWILIO_KEY, SECRET_MASK],
     ["sk-proj-abc123DEF456", SECRET_MASK],
+    [["CA", "0123456789abcdef".repeat(2)].join(""), "CA…cdef"],
     ["0123456789abcdef0123456789abcdef", SECRET_MASK],
     ["eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl", SECRET_MASK],
     ["Bearer abcdefgh12345678", SECRET_MASK],

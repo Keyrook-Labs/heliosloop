@@ -14,7 +14,7 @@ from .config import Settings
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 DTMF_ALLOWED = set("0123456789*#")
 
-RELAY_HINTS = "EECOM,FIDO,CAPCOM,AGC,DSKY,Helios,Cryo,Bus B,scrubber,lithium hydroxide,verb,noun,TEI,free return"
+RELAY_HINTS = "EECOM,FIDO,CAPCOM,AGC,DSKY,Helios,Cryo,Bus B,scrubber,lithium hydroxide,verb,noun,TEI,free return,snapshot,Tango,confirm TEI burn"
 RCS_HINTS = "GNC,Manifold C,Quad Charlie,isolate,RCS,roll rate,aux bank"
 
 

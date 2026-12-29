@@ -39,9 +39,10 @@
     <rect x="616" y="100" width="316" height="472" fill="#1C211D" stroke="#A6B0A8"/>
     <text x="630" y="124" fill="#EFEAD8" font-weight="700" letter-spacing="1">server/ (FastAPI)</text>
     <rect x="630" y="138" width="288" height="66" fill="#0B120E" stroke="#3E8A4C"/>
-    <text x="642" y="158" fill="#6BF178" font-weight="700">relay.py · FlightLoopSession</text>
-    <text x="642" y="176" fill="#A6B0A8">WS /ws/relay (signed) · /ws/sim</text>
-    <text x="642" y="194" fill="#A6B0A8">text · play · language · config · end</text>
+    <text x="642" y="154" fill="#6BF178" font-weight="700">relay.py · FlightLoopSession</text>
+    <text x="642" y="169" fill="#A6B0A8">WS /ws/relay (signed) · /ws/sim</text>
+    <text x="642" y="184" fill="#A6B0A8">text · play · language · config · end</text>
+    <text x="642" y="199" fill="#F2B705" font-size="11">orders.py negation · authz.py two-person</text>
     <rect x="630" y="214" width="140" height="62" fill="#0B120E" stroke="#3E8A4C"/>
     <text x="640" y="234" fill="#6BF178" font-weight="700">crew.py</text>
     <text x="640" y="252" fill="#A6B0A8">intents, loops,</text>
@@ -112,12 +113,13 @@
     <text x="937" y="461" fill="#A6B0A8" font-size="10">REST</text>
     <text x="941" y="532" fill="#A6B0A8" font-size="10">WS</text>
 
-    <rect x="28" y="590" width="1084" height="136" fill="#0B120E" stroke="#3E8A4C"/>
+    <rect x="28" y="590" width="1084" height="144" fill="#0B120E" stroke="#3E8A4C"/>
     <text x="42" y="614" fill="#6BF178" font-weight="700" letter-spacing="1">TURN FLOW</text>
-    <text x="42" y="634" fill="#A6B0A8">prompt → advance physics → parse loop switch → intent → action on spacecraft (authoritative) → dialogue engine voices the result → text tokens</text>
+    <text x="42" y="634" fill="#A6B0A8">prompt → advance physics → parse loop switch → negation guard → intent → action on spacecraft (authoritative) → dialogue engine voices the result → text tokens</text>
     <text x="42" y="652" fill="#A6B0A8">interrupt → cancel in-flight turn → slice utteranceUntilInterrupt → persist rollback → broadcast → next reply opens "Copy, FLIGHT."</text>
     <text x="42" y="670" fill="#A6B0A8">Scenario 02: interrupt + voice order = cut-in → isolate Manifold C by voice → V37 N41 → the ticker closes the mission once roll is below 0.5°/s</text>
     <text x="42" y="688" fill="#A6B0A8">debrief: GET /api/sessions/{id}/debrief → events since last reset + spacecraft + wire counters → NOMINAL RECOVERY / MARGINAL / ABORT</text>
     <text x="42" y="706" fill="#A6B0A8">audit: GET /api/sessions/{id}/audit → recorded wire frames + debrief → server-side redaction (audit.py) → heliosloop.audit/v1 download</text>
+    <text x="42" y="723" fill="#A6B0A8">3742#: voice readback + keypad on one telemetry snapshot → outcome on record → sign-off → end frame (own task)</text>
   </g>
 </svg>

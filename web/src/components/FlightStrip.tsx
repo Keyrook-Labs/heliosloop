@@ -12,6 +12,8 @@ interface Props {
   focus?: Focus | null;
   marks?: Mark[];
   code?: string;
+  /** What the empty strip says instead, e.g. while waiting for a live call. */
+  idle?: string;
 }
 
 function markText({ role, cut, label }: Mark, code: string): string {
@@ -22,7 +24,7 @@ function markText({ role, cut, label }: Mark, code: string): string {
 }
 
 /** Ivory flight-strip log of the voice loop. Rolled-back (interrupted) tails print struck through. */
-export function FlightStrip({ entries, speech, queued, live, focus = null, marks = [], code = "" }: Props) {
+export function FlightStrip({ entries, speech, queued, live, focus = null, marks = [], code = "", idle = "" }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(false);
   const tail = entries.length ? entries[entries.length - 1] : null;
@@ -72,7 +74,7 @@ export function FlightStrip({ entries, speech, queued, live, focus = null, marks
       </header>
       <div className="strip-rail">
         <div className="paper" ref={ref}>
-          {entries.length === 0 && <p className="paper-empty">{live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or dial in via Twilio, to take the FLIGHT chair."}</p>}
+          {entries.length === 0 && <p className="paper-empty">{idle || (live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or Watch Live Calls and dial in, to take the FLIGHT chair.")}</p>}
           {entries.map((e) => {
             const isSpeaking = e.id === speakingId && speech;
             const isQueued = queuedIds.has(e.id);

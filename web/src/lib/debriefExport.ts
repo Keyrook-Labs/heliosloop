@@ -2,69 +2,17 @@
  * "Export Debrief (.md)": an archival Markdown post-incident report, built in the
  * browser from the debrief sheet on screen and the console transcript.
  *
- * Every string that did not originate in this file goes through `safe()`: phone
- * numbers and credentials are stripped, and Markdown/HTML syntax is neutralized,
- * so a caller cannot plant headings, links, tables or markup in the report.
+ * Every string that did not originate in this file goes through `safe()`: the shared
+ * redactor (lib/redact.ts) strips phone numbers and credentials, and Markdown/HTML
+ * syntax is neutralized, so a caller cannot plant headings, links, tables or markup.
  */
 import { saveFile, type AuditStatus } from "./auditExport";
-import { statusWord, TRANSPORT_NAME, wireLines, type Debrief } from "./debrief";
+import { sealLines, statusWord, TRANSPORT_NAME, wireLines, type Debrief } from "./debrief";
+import { redactKeystrokes, redactSessionId, redactText } from "./redact";
 import { scenarioOf } from "./scenarios";
 import type { Entry } from "./types";
 
-export const PHONE_MASK = "‹PHONE REDACTED›";
-export const SECRET_MASK = "‹SECRET REDACTED›";
-/** Stripping a shorter configured value would eat ordinary words. */
-const MIN_SECRET_LEN = 6;
-
-// The shapes server/audit.py masks, plus "secret: value" pairs. The report strips the whole value.
-const CREDENTIALS: readonly RegExp[] = [
-  /(?<![A-Za-z0-9])(?:AC|SK)[0-9a-fA-F]{8,}/g, // Twilio account and API key SIDs
-  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{4,}/g, // LLM API keys
-  /(?<![A-Za-z0-9])[0-9a-f]{32}(?![A-Za-z0-9])/g, // bare auth token (a CA… call SID is left alone)
-  /(?<![A-Za-z0-9])eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g, // JWT
-  /\bbearer\s+[\w.~+/=-]{8,}/gi,
-  /(?<=:\/\/)[^/\s:@"']+:[^/\s@"']+(?=@)/g, // URL user:password
-  /(?<=[?&](?:key|token|auth|auth_token|api_key|apikey|access_token|signature)=)[^&\s"'<>]+/gi,
-  /(?<=\b(?:auth[ _-]?token|api[ _-]?key|access[ _-]?token|console[ _-]?key|secret|password)\s?[:=]\s?)[^\s,;|‹]{6,}/gi,
-];
-
-const DASH = "\\-\\u2010-\\u2015\\u2212";
-const SEP = `[\\s.${DASH}]`;
-const GAP = `(?:\\s?[.${DASH}]?\\s?)`;
-// MET stamps (104:12:08), DSKY entries (2102#) and SIM- session ids must not match.
-const PHONE = new RegExp(
-  [
-    `\\+\\s?\\d(?:[\\s().${DASH}]{0,3}\\d){6,14}(?!\\d)`, // +1 (415) 555-0100
-    "(?<![\\w.+])(?<!SIM-)(?<!browser:)(?:" +
-      [
-        `(?:1${GAP})?(?:\\(\\d{3}\\)${GAP}|\\d{3}${GAP})\\d{3}${GAP}\\d{4}`, // 415-555-0100
-        `00(?:${SEP}?\\d){8,15}`, // 0044 20 7946 0958
-        `(?=0(?:${SEP}?\\d){8})0\\d{1,4}(?:${SEP}\\d{2,4}){2,4}`, // 06 12 34 56 78
-        `\\d{3}[${DASH}]\\d{4}(?![${DASH}])`, // 555-0100
-        "\\d{7,15}",
-        "(?:\\d ){9,14}\\d", // keyed or spoken digit by digit
-      ].join("|") +
-      ")(?!\\w)",
-  ].join("|"),
-  "g",
-);
-
-/** One line of printable text: compatibility forms folded, invisible and control characters gone. */
-export function flatten(text: string): string {
-  return text
-    .normalize("NFKC")
-    .replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
-    .trim();
-}
-
-export function redactText(text: string, secrets: readonly string[] = []): string {
-  let out = flatten(text);
-  for (const s of secrets) if (s.length >= MIN_SECRET_LEN) out = out.split(s).join(SECRET_MASK);
-  for (const shape of CREDENTIALS) out = out.replace(shape, SECRET_MASK);
-  return out.replace(PHONE, PHONE_MASK);
-}
+export { flatten, PHONE_MASK, redactText, SECRET_MASK } from "./redact";
 
 /** Markdown that renders as the literal text, wherever on a line it lands. */
 function neutralize(text: string): string {
@@ -87,20 +35,9 @@ export function safe(value: unknown, secrets: readonly string[] = []): string {
   return neutralize(redactText(String(value ?? ""), secrets));
 }
 
-/**
- * The server's keystroke line: keys pressed off the DSKY stand alone and a DSKY entry stays together.
- * A run of lone 1–4 keys is FLIGHT switching loops, not a phone number keyed digit by digit.
- */
+/** The server's keystroke line, redacted like Copy Mission Log and then escaped. */
 function safeKeystrokes(dtmf: string, secrets: readonly string[] = []): string {
-  const runs = flatten(dtmf).match(/(?:(?<!\S)\d(?!\S) ?)+|\S+/g) ?? [];
-  return neutralize(runs.map((run) => (/^(?:[1-4] ?)+$/.test(run) ? run.trim() : redactText(run, secrets))).join(" "));
-}
-
-/** The console's own SIM- ids pass as they are (12 hex digits can all be numerals); others are redacted. */
-function redactSessionId(id: string, secrets: readonly string[]): string {
-  if (/^SIM-[0-9a-f]{12}$/.test(id)) return id;
-  const prefix = id.startsWith("SIM-") ? "SIM-" : "";
-  return prefix + redactText(id.slice(prefix.length), secrets);
+  return neutralize(redactKeystrokes(dtmf, secrets));
 }
 
 export function debriefFilename(d: Pick<Debrief, "scenario" | "session_id">, secrets: readonly string[] = []): string {
@@ -232,9 +169,12 @@ export function debriefMarkdown(d: Debrief, ctx: ReportContext): string {
     "",
     ...table(["Measure", "Value"], wireLines(d).map(([k, v]) => [k, v]), ""),
     "",
+    ...(d.authorization
+      ? ["## 8. Two-person authorization seal", "", ...table(["Step", "Record"], sealLines(d.authorization).map(([k, v]) => [k, s(v)]), ""), ""]
+      : []),
     "---",
     "",
-    "_Phone numbers and credentials are stripped before export. Names, and numbers spoken as words, are not detected: review before sharing._",
+    "_Phone numbers (written, keyed or spoken digit by digit), call SIDs and credentials are stripped before export. Names are not detected: review before sharing._",
     "",
     "END OF TRANSMISSION",
   ];

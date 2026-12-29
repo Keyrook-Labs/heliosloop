@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { crisisId, statusWord, TRANSPORT_NAME, wireLines, type Debrief, type Grade } from "../lib/debrief";
+import { crisisId, sealLines, statusWord, TRANSPORT_NAME, wireLines, type Debrief, type Grade } from "../lib/debrief";
+import { redactDebrief } from "../lib/redact";
 
 interface Props {
   record: Debrief | null;
@@ -16,7 +17,8 @@ interface Props {
 const STAMP: Record<Grade, string> = { "NOMINAL RECOVERY": "nominal", MARGINAL: "marginal", "IN PROGRESS": "open", ABORT: "abort" };
 
 /** Teletype summary: an on-screen preview that prints as-is on A4. */
-export function DebriefSheet({ record: d }: { record: Debrief }) {
+export function DebriefSheet({ record }: { record: Debrief }) {
+  const d = redactDebrief(record);
   const meta: [string, string][] = [
     ["MISSION", d.mission],
     ["CRISIS ID", crisisId(d)],
@@ -102,6 +104,19 @@ export function DebriefSheet({ record: d }: { record: Debrief }) {
           </p>
         </section>
       </div>
+      {d.authorization && (
+        <section className="tty-seal">
+          <h2>TWO-PERSON AUTHORIZATION SEAL</h2>
+          <dl>
+            {sealLines(d.authorization).map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
       <section>
         <h2>CHRONOLOGICAL CHECKLIST AND DSKY COMMAND AUDIT</h2>
         {d.audit.length === 0 ? (

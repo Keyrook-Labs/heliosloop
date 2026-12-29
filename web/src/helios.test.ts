@@ -407,8 +407,9 @@ describe("one-click rescue walkthrough", () => {
     expect(at("keys:2102#")).toBeLessThan(at("keys:2508#"));
     expect(at("keys:2508#")).toBeLessThan(at("adaptateur"));
     expect(at("adaptateur")).toBeLessThan(at("allumage"));
-    expect(at("allumage")).toBeLessThan(at("gimbal"));
-    expect(at("gimbal")).toBeLessThan(at("keys:3742#"));
+    // Two-person control: the crew GO draws a snapshot, FLIGHT reads it back, then keys 3742#.
+    expect(at("allumage")).toBeLessThan(at("readback"));
+    expect(at("readback")).toBeLessThan(at("keys:3742#"));
     expect(flat.filter((x) => x.startsWith("keys:")).at(-1)).toBe("keys:3742#");
   });
 

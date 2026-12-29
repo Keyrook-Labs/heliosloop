@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -47,6 +48,10 @@ CREATE TABLE IF NOT EXISTS wire (
     frame TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_wire_session ON wire(session_id, id);
+CREATE TABLE IF NOT EXISTS console_refs (
+    session_id TEXT PRIMARY KEY,
+    ref TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS callers (
     caller_id TEXT PRIMARY KEY,
     calls INTEGER NOT NULL DEFAULT 0,
@@ -179,6 +184,21 @@ class Store:
         with self._lock:
             row = self._conn.execute("SELECT MAX(id) FROM wire WHERE session_id=?", (session_id,)).fetchone()
         return row[0] or 0
+
+    # ----------------------------------------------------------- console refs
+    def console_ref(self, session_id: str) -> str:
+        """The opaque name the console knows a call by, so the CallSid never has to leave the server."""
+        tail = "".join(c for c in session_id if c.isalnum())[-4:]
+        # Letters only after the tail: no phone pattern can ever match a ref.
+        ref = f"CALL-{tail}-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(12))
+        with self._lock:
+            self._conn.execute("INSERT OR IGNORE INTO console_refs (session_id, ref) VALUES (?, ?)", (session_id, ref))
+            return self._conn.execute("SELECT ref FROM console_refs WHERE session_id=?", (session_id,)).fetchone()[0]
+
+    def session_for_ref(self, ref: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT session_id FROM console_refs WHERE ref=?", (ref,)).fetchone()
+        return row[0] if row else None
 
     # ---------------------------------------------------------------- callers
     def get_caller(self, caller_id: str) -> dict[str, Any] | None:

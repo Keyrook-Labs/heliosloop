@@ -15,6 +15,36 @@ export interface LedgerStep {
   tag?: string;
 }
 
+/** The two-person authorization of the TEI burn, as server/authz.py sealed it. */
+export interface Seal {
+  snapshot_id: string;
+  snapshot: string;
+  snapshot_digest: string;
+  readback_hash: string;
+  readback_turn: number;
+  readback_met: string;
+  code: string;
+  via: "caller" | "co-pilot";
+  via_name: string;
+  mode: "single-caller" | "two-person";
+  auth_met: string;
+  auth_utc: string;
+  match_verified: boolean;
+  seal: string;
+}
+
+/** Two-person control on the TEI burn (Scenario 01), as the session view carries it. */
+export interface Authz {
+  status: "idle" | "awaiting_readback" | "awaiting_dtmf" | "sealed" | "stale";
+  mode: "single-caller" | "two-person";
+  snapshot: { id: string; number: string; line: string } | null;
+  readback: { hash: string; turn: number; met: string } | null;
+  seal: Seal | null;
+  stale_reason: string;
+  /** A second authorizer's link is live on the server. */
+  copilot?: boolean;
+}
+
 export interface Craft {
   scenario: ScenarioId;
   met: number;
@@ -83,7 +113,8 @@ export interface Entry {
 }
 
 export interface View {
-  session: { id: string; mode: "sim" | "pstn" | "webrtc"; caller_id: string; provider?: string };
+  /** `id` is an opaque ref for a live call; `call_sid` is the masked CallSid it stands for. */
+  session: { id: string; mode: "sim" | "pstn" | "webrtc"; caller_id: string; provider?: string; call_sid?: string };
   craft: Craft;
   loop: number;
   loop_info: { callsign: string; name: string; role: string };
@@ -91,6 +122,7 @@ export interface View {
   dsky: DskyState;
   claire: { rattled: boolean; lang: string };
   learned: string[];
+  authz?: Authz | null;
   ended: boolean;
 }
 

@@ -9,7 +9,8 @@ import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { TelemetryCRT } from "./components/TelemetryCRT";
 import { exportWireLog, type AuditStatus } from "./lib/auditExport";
-import { banner, clockBanner, DEMO_COMPLETE_CUE, END_FRAME_NOTICE } from "./lib/banner";
+import { banner, clockBanner, DEMO_COMPLETE_CUE, END_FRAME_NOTICE, LISTENING_LEGEND } from "./lib/banner";
+import { createCopilotLink } from "./lib/copilot";
 import { crossLink, linkReadout, transcriptMarks, type Focus } from "./lib/crosslink";
 import { blankDebrief, copyText, fetchDebrief, teletype, type Debrief } from "./lib/debrief";
 import { exportDebrief } from "./lib/debriefExport";
@@ -18,7 +19,8 @@ import { dskyGuide } from "./lib/dsky";
 import { isDtmfKey, playDtmf } from "./lib/dtmf";
 import { Foley } from "./lib/foley";
 import { ConsoleFeed, defaultCuePlayer, SimRelay, wsBase, type SpeechState } from "./lib/relay";
-import { initialScenario, loopCues, scenarioOf, type Cue } from "./lib/scenarios";
+import { liveCallFrom } from "./lib/live";
+import { initialScenario, loopCues, readbackOrder, scenarioOf, type Cue } from "./lib/scenarios";
 import { ScopeDriver } from "./lib/scope";
 import { selectable } from "./lib/selectable";
 import { routeShortcut } from "./lib/shortcuts";
@@ -85,13 +87,17 @@ export default function App() {
   const [audit, setAudit] = useState<(AuditStatus & { session: string }) | null>(null);
   const [keycardOpen, setKeycardOpen] = useState(false);
   const [foleyMuted, setFoleyMuted] = useState(false);
+  const [copilotLink, setCopilotLink] = useState({ session: "", url: "" });
+  /** The followed call hung up; its mission stays on screen while we listen for the next. */
+  const [callOver, setCallOver] = useState(false);
   const keycardRef = useRef(false);
   const scenarioRef = useRef<ScenarioId>(scenario);
   const debriefRef = useRef(false);
   const speechRef = useRef<SpeechState | null>(null);
   const pressTimer = useRef<number>(0);
   const demoRunning = demo !== "" && demo !== DEMO_COMPLETE_CUE;
-  const shown = banner({ notice, listening, demo, foleyMuted });
+  const awaitingCall = mode === "twilio" && (!cs.view || callOver) && link !== "denied";
+  const shown = banner({ notice, listening, demo, foleyMuted, awaitingCall });
   const caption = shown.text;
   // Amber for the walkthrough, its end frame and the muted-foley legend; other notices stay dim.
   const lit = notice ? notice === END_FRAME_NOTICE : demo !== "" || shown.kind === "standby";
@@ -150,23 +156,33 @@ export default function App() {
         uplinkTimer.current = window.setTimeout(() => setUplink(false), 240);
       }
       if (modeRef.current === "twilio") {
-        const sid = String(msg.session_id ?? "");
         if (msg.type === "live_hello") {
-          const sessions = (msg.sessions as View[]) ?? [];
-          const real = sessions.filter((s) => s.session.mode !== "sim");
-          if (real.length) {
-            followRef.current = real[real.length - 1].session.id;
-            dispatch({ type: "state", ...real[real.length - 1] });
-          }
+          const call = liveCallFrom(msg.sessions as View[]);
+          if (!call) return;
+          const id = call.session.id;
+          followRef.current = id;
+          setCallOver(false);
+          dispatch({ type: "state", ...call });
+          // Joining mid-call: fetch what was already said on the loop.
+          void fetch(`/api/sessions/${encodeURIComponent(id)}`, { headers: consoleKey ? { "x-console-api-key": consoleKey } : {} })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((body) => body && followRef.current === id && dispatch({ ...body, type: "snapshot", session_id: id }))
+            .catch(() => {});
           return;
         }
-        if (msg.type === "snapshot" && (msg.session as View["session"])?.mode !== "sim") followRef.current = sid;
+        const sid = String(msg.session_id ?? "");
+        if (sid.startsWith("SIM-")) return; // Watch Live Calls never follows a simulator
+        if (msg.type === "snapshot" && liveCallFrom([msg as unknown as View])) {
+          followRef.current = sid;
+          setCallOver(false);
+        }
         if (sid !== followRef.current) return;
+        if (msg.type === "hangup") return setCallOver(true);
         if (msg.type === "wire") scope.pushFrame((msg as { frame: { type: string } }).frame, performance.now());
       }
       dispatch(msg);
     },
-    [scope],
+    [scope, consoleKey],
   );
 
   const closeAll = useCallback(() => {
@@ -220,17 +236,28 @@ export default function App() {
     feed.connect();
   }, [closeAll, onConsole, scope, voice, foley]);
 
+  const stopWatching = useCallback(() => {
+    closeAll();
+    followRef.current = "";
+    modeRef.current = "idle";
+    setMode("idle");
+    setLink("idle");
+    dispatch({ type: "reset_local" });
+  }, [closeAll]);
+
   const openTwilio = useCallback(() => {
+    if (modeRef.current === "twilio") return stopWatching();
     closeAll();
     setFocus(null);
     modeRef.current = "twilio";
     setMode("twilio");
     followRef.current = "";
+    setCallOver(false);
     dispatch({ type: "reset_local" });
     const feed = new ConsoleFeed(`${wsBase()}/ws/console/live`, consoleKey, onConsole, (s) => setLink(s));
     feedRef.current = feed;
     feed.connect();
-  }, [closeAll, consoleKey, onConsole]);
+  }, [closeAll, consoleKey, onConsole, stopWatching]);
 
   const pressKey = useCallback(
     (k: string) => {
@@ -375,7 +402,7 @@ export default function App() {
     if (!E164.test(ringTo)) return setNotice("ENTER E.164, E.G. +14155550100");
     try {
       await ringPhone(ringTo, consoleKey, scenarioRef.current);
-      setNotice(`RINGING ${ringTo}`);
+      setNotice(`RINGING •••• ${ringTo.slice(-4)}`); // the console may be on a shared screen
     } catch (e) {
       setNotice(String((e as Error).message).toUpperCase());
     }
@@ -421,10 +448,10 @@ export default function App() {
 
   const copyLog = useCallback(async () => {
     if (!record) return;
-    const text = teletype(record);
+    const text = teletype(record, [consoleKey]);
     const ok = await copyText(text);
     setDebriefNote(ok ? `COPIED ${text.split("\n").length} LINES` : "CLIPBOARD BLOCKED · USE PRINT");
-  }, [record]);
+  }, [record, consoleKey]);
 
   const exportReport = useCallback(() => {
     if (!record?.session_id) return;
@@ -544,6 +571,10 @@ export default function App() {
         },
         cutIn,
         say: sayOnLoop,
+        readback: () => {
+          const number = csRef.current.view?.authz?.snapshot?.number;
+          if (number) sayOnLoop(readbackOrder(number));
+        },
         keys: async (seq) => {
           for (const k of seq) {
             if (token.cancelled) return;
@@ -619,16 +650,26 @@ export default function App() {
     if (link === "denied") {
       ledClass = "led-red";
       ledText = "CONSOLE KEY REQUIRED";
-    } else if (followed) {
+    } else if (followed && !callOver) {
       ledClass = "led-green";
       ledText = `${followed.mode === "webrtc" ? "WEBRTC" : "PSTN"} LIVE · TWILIO`;
     } else {
       ledClass = "led-amber";
-      ledText = "AWAITING TWILIO CALL";
+      ledText = "LISTENING FOR PSTN";
     }
   }
 
-  const cues = loopCues(loop, craft);
+  const authz = view?.authz ?? null;
+  const cues = loopCues(loop, craft, authz);
+  const requestCopilot = view
+    ? () =>
+        void createCopilotLink(view.session.id, consoleKey, location.origin)
+          .then(async (url) => {
+            setCopilotLink({ session: view.session.id, url });
+            setNotice((await copyText(url)) ? "CO-PILOT LINK COPIED · OPEN IT ON A SECOND DEVICE" : "CO-PILOT LINK READY ON THE LEDGER");
+          })
+          .catch((e) => setNotice(String((e as Error).message)))
+    : undefined;
   const loopInfo = mission.loops.find((l) => l.n === loop)!;
   const filed = view !== null && craft.outcome !== "active";
   const provider = (view?.session.provider ?? health?.provider ?? "mock").toUpperCase();
@@ -647,7 +688,7 @@ export default function App() {
         <MissionSelector selected={craft.scenario} onSelect={selectScenario} />
         <div className="status">
           <span className={`led ${ledClass}`} aria-hidden="true" />
-          <span className="status-text mono" title={view?.session.id}>
+          <span className="status-text mono" title={view?.session.call_sid ?? view?.session.id}>
             {ledText}
           </span>
         </div>
@@ -706,9 +747,9 @@ export default function App() {
                 <span className="tbtn-top">{mode === "sim" ? "LOOP OPEN" : "OPEN"}</span>
                 <span className="tbtn-main">Open Flight Loop</span>
               </button>
-              <button type="button" className={`tbtn ${mode === "twilio" ? "lit-green" : ""}`} onClick={openTwilio}>
-                <span className="tbtn-top">PSTN · WEBRTC</span>
-                <span className="tbtn-main">Via Twilio</span>
+              <button type="button" className={`tbtn ${mode === "twilio" ? "lit-green" : ""}`} aria-pressed={mode === "twilio"} onClick={openTwilio}>
+                <span className="tbtn-top">{mode === "twilio" ? "LISTENING" : "TWILIO"}</span>
+                <span className="tbtn-main">Watch Live Calls</span>
               </button>
               <button type="button" className={`tbtn ${listening ? "lit-amber" : ""}`} onPointerDown={startTalk} onPointerUp={stopTalk} onPointerLeave={() => listening && stopTalk()}>
                 <span className="tbtn-top">PTT</span>
@@ -833,10 +874,27 @@ export default function App() {
         </div>
 
         <div className="col-right">
-          <TelemetryCRT craft={craft} scope={scope} remote={mode === "twilio"} outcome={view ? outcome : null} xlink={xlink} onDebrief={openDebrief} />
+          <TelemetryCRT
+            craft={craft}
+            scope={scope}
+            remote={mode === "twilio"}
+            outcome={view ? outcome : null}
+            xlink={xlink}
+            onDebrief={openDebrief}
+            seal={authz?.seal}
+            awaitingCall={awaitingCall && !view ? (health?.twilio.phone_number ?? "") : null}
+          />
           <div className="lower">
-            <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} focus={focus} marks={marks} code={xlink?.code} />
-            <ProcedureLedger craft={craft} learned={view?.learned ?? []} focus={focus} onFocus={toggleFocus} readout={readout} />
+            <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} focus={focus} marks={marks} code={xlink?.code} idle={awaitingCall && !view ? LISTENING_LEGEND : ""} />
+            <ProcedureLedger
+              craft={craft}
+              learned={view?.learned ?? []}
+              focus={focus}
+              onFocus={toggleFocus}
+              readout={readout}
+              authz={authz}
+              copilot={{ onRequest: requestCopilot, url: copilotLink.session === view?.session.id ? copilotLink.url : "" }}
+            />
           </div>
           <ProtocolInspector
             open={inspector}

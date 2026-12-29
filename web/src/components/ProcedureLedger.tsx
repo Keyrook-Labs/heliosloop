@@ -1,7 +1,8 @@
 import { interlocksFor, loopName, type Focus } from "../lib/crosslink";
 import { scenarioOf } from "../lib/scenarios";
 import { selectable } from "../lib/selectable";
-import type { Craft, LedgerStep } from "../lib/types";
+import type { Authz, Craft, LedgerStep } from "../lib/types";
+import { TwoPersonControl, type CopilotLink } from "./TwoPersonControl";
 
 interface Props {
   craft: Craft;
@@ -10,6 +11,9 @@ interface Props {
   focus: Focus | null;
   onFocus: (f: Focus) => void;
   readout: { tag: string; lines: [string, string] } | null;
+  /** Two-person control on the TEI burn; absent before a loop is open and in Scenario 02. */
+  authz?: Authz | null;
+  copilot?: CopilotLink;
 }
 
 const OUTCOME_SHORT = { active: "CRISIS ACTIVE", splashdown: "CREW SAFE", recovered: "ATTITUDE SAFE", los: "LOSS OF SIGNAL" } as const;
@@ -20,15 +24,18 @@ const VOICE_STEP_HELP: Record<string, [string, string]> = {
   "02": ["SAY “ISOLATE MANIFOLD C”", "ORDER RELAYED TO THE CREW"],
 };
 
-function sourceLine(craft: Craft, step: LedgerStep, learned: string[]): string {
+function sourceLine(craft: Craft, step: LedgerStep, learned: string[], authz?: Authz | null): string {
   if (!step.code) return VOICE_STEP_HELP[step.step]?.[step.status === "done" ? 1 : 0] ?? "";
+  if (step.code === "3742" && authz?.seal) return `SEALED · ${authz.seal.snapshot_id}`;
+  if (step.code === "3742" && authz?.status === "stale") return "SNAPSHOT STALE · ASK FIDO FOR A FRESH ONE";
+  if (step.code === "3742" && authz?.snapshot) return authz.readback ? "READBACK BOUND · AWAITING DTMF" : "READBACK REQUIRED BEFORE 3742#";
   const rcs = craft.scenario === 2;
   const loop = rcs ? 1 : step.code === "3742" ? 2 : 1;
   const source = loopName(craft.scenario, loop);
   return learned.includes(step.code) ? `CODE READ BACK BY ${source}` : `CODE SOURCE: ${source}, LOOP ${loop}`;
 }
 
-export function ProcedureLedger({ craft, learned, focus, onFocus, readout }: Props) {
+export function ProcedureLedger({ craft, learned, focus, onFocus, readout, authz = null, copilot = { url: "" } }: Props) {
   const gates = interlocksFor(craft.scenario);
   return (
     <section className="panel ledger-panel" aria-label="Emergency procedure ledger">
@@ -48,7 +55,7 @@ export function ProcedureLedger({ craft, learned, focus, onFocus, readout }: Pro
                     <span className="ledger-code mono">{s.code ? `V${s.code.slice(0, 2)} N${s.code.slice(2)} [${s.code}]` : s.tag}</span>
                   </span>
                   <span className="ledger-check mono">{s.checkpoint}</span>
-                  <span className="ledger-src mono">{sourceLine(craft, s, learned)}</span>
+                  <span className="ledger-src mono">{sourceLine(craft, s, learned, authz)}</span>
                 </span>
                 <span className="stamp mono">{STATUS_TEXT[s.status]}</span>
               </button>
@@ -73,7 +80,8 @@ export function ProcedureLedger({ craft, learned, focus, onFocus, readout }: Pro
             </button>
           ))}
         </div>
-        <div className={`xlink-slip mono ${readout ? "on" : ""}`} aria-live="polite">
+        {authz && !readout && <TwoPersonControl authz={authz} copilot={copilot} />}
+        <div className={`xlink-slip mono ${readout ? "on" : ""}`} aria-live="polite" hidden={!readout && Boolean(authz)}>
           {readout && focus ? (
             <>
               <span className="xlink-slip-head">

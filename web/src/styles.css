@@ -2583,6 +2583,402 @@ input:focus-visible {
   line-height: 12px;
 }
 
+/* ------------------------------------------------- two-person control */
+/* A ruled authorization slip on the procedure card: step 1 voice, step 2 keypad, one snapshot. */
+.two-person {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 6px;
+  background: #e9e3cc;
+  border: 1px solid var(--ink);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+}
+
+.tp-head,
+.tp-steps {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.tp-head b {
+  letter-spacing: 0.12em;
+}
+
+.tp-ok,
+.tp-match {
+  color: #1e7a35;
+  font-weight: 700;
+}
+
+.tp-stale {
+  color: #b5352a;
+  font-weight: 700;
+}
+
+.tp-link {
+  flex: none;
+  padding: 0 4px;
+  background: none;
+  border: 1px solid #9c9883;
+  border-radius: 1px;
+  color: var(--ink);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  text-decoration: none;
+}
+
+.tp-link:hover {
+  border-color: var(--ink);
+}
+
+.two-person.sealed {
+  border: 2px solid #1e7a35;
+}
+
+/* The slip replaces the cross-link hint; a selected step brings the readout back. */
+.xlink-slip[hidden] {
+  display: none;
+}
+
+.crt-outcome-seal {
+  color: var(--phosphor);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+/* Watch Live Calls, before anyone has dialled in. */
+.crt-standby {
+  position: absolute;
+  top: 42%;
+  left: calc(400px + (100% - 400px) / 2);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: min(400px, calc(100% - 416px));
+  padding: 10px 12px;
+  transform: translate(-50%, -50%);
+  background: var(--glass);
+  border: 2px solid var(--amber);
+  color: var(--alu);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.crt-standby-label {
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tty-seal dl {
+  margin: 0;
+}
+
+.tty-seal dl div {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px dotted #c3bb9f;
+}
+
+.tty-seal dt {
+  flex: none;
+  width: 112px;
+  color: var(--ink-soft);
+}
+
+.tty-seal dd {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------- second authorizer's pad */
+.copilot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 18px 14px;
+}
+
+.copilot header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.copilot-met {
+  margin: 0;
+  color: var(--alu);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.copilot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(420px, 100%);
+  padding: 12px 14px;
+  background: var(--glass);
+  border: 1px solid var(--phosphor-mid);
+  border-radius: 3px;
+  color: var(--alu);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.copilot-card b {
+  color: var(--phosphor);
+  font-size: 18px;
+  letter-spacing: 0.1em;
+}
+
+.copilot .ok {
+  color: var(--phosphor);
+}
+
+.copilot .bad {
+  color: var(--vermilion);
+}
+
+.copilot-register {
+  padding: 4px 12px 4px 24px;
+  background: var(--glass);
+  border: 1px solid var(--bezel);
+  color: var(--phosphor);
+  font-size: 30px;
+  letter-spacing: 0.4em;
+}
+
+.copilot-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 86px);
+  grid-auto-rows: 58px;
+  gap: 8px;
+}
+
+.copilot-status {
+  max-width: 420px;
+  margin: 0;
+  color: var(--amber);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+/* The narrowest widths that keep the fixed deck: the procedure card gives up a little air. */
+@media screen and (min-width: 1180px) and (max-width: 1279.98px) {
+  .card {
+    gap: 4px;
+  }
+}
+
+/* ------------------------------------------- side-by-side judging windows */
+/* At 1180 px and up the console is the fixed, scroll-free deck above. Narrower windows
+   keep every panel on screen: the page scrolls down instead of clipping the ledger. */
+@media screen and (max-width: 1179.98px) {
+  html,
+  body,
+  #root {
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+  }
+
+  .app {
+    grid-template-rows: auto auto;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .masthead {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+  }
+
+  .status {
+    flex: 1 1 150px;
+  }
+
+  .mast-actions {
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+
+  .floor {
+    grid-template-columns: 360px minmax(0, 1fr);
+    align-items: start;
+    overflow: visible;
+  }
+
+  .col-right {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  .col-left {
+    min-width: 0;
+  }
+
+  .crt-glass {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 240px 52px;
+  }
+
+  .crt-gauges {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: auto;
+    gap: 6px;
+    padding: 8px 8px 4px;
+  }
+
+  .gauge {
+    gap: 3px;
+  }
+
+  .gauge-head {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .crt-traj {
+    padding: 0 10px;
+  }
+
+  .crt-outcome,
+  .crt-standby {
+    top: 62%;
+    left: 50%;
+    width: min(440px, calc(100% - 24px));
+  }
+
+  .lower {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .strip-panel {
+    height: 480px;
+  }
+
+  .card {
+    overflow: visible;
+  }
+
+  .dsky-panel {
+    flex: none;
+  }
+
+  .dsky {
+    min-height: 390px;
+  }
+
+  .linkline {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    height: auto;
+    min-height: 22px;
+  }
+
+  .tbtn {
+    height: auto;
+    min-height: 48px;
+  }
+
+  .loopkeys {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .loopkey {
+    min-width: 0;
+    height: auto;
+    min-height: 76px;
+    padding: 4px;
+  }
+
+  .loopkey .cap {
+    gap: 4px;
+    padding: 3px 4px;
+  }
+
+  .loopkey .cap-num {
+    font-size: 13px;
+  }
+
+  .loopkey .cap-call {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+
+  .loopkey-name {
+    white-space: normal;
+  }
+
+  /* A narrow strip: stamp, speaker and language on one line, the words underneath at full width. */
+  .strip-row {
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+  }
+
+  .strip-text {
+    grid-column: 1 / -1;
+  }
+
+  .inspector {
+    width: min(470px, 100%);
+  }
+}
+
+@media screen and (max-width: 999.98px) {
+  .floor {
+    grid-template-columns: 330px minmax(0, 1fr);
+  }
+
+  .dsky-body {
+    grid-template-columns: minmax(0, 1fr) 150px;
+  }
+
+  .lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .strip-panel {
+    height: 340px;
+  }
+}
+
+@media screen and (max-width: 799.98px) {
+  .floor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media screen and (max-width: 519.98px) {
+  .crt-gauges {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ------------------------------------------------------- A4 print copy */
 @page {
   size: A4 portrait;

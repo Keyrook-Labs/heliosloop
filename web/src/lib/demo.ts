@@ -11,6 +11,8 @@ export type DemoStep =
   | { kind: "cutin"; caption: string }
   | { kind: "say"; text: string; caption: string }
   | { kind: "keys"; seq: string; caption: string }
+  /** Step 1 of two-person control: read back the snapshot FIDO just put on the loop. */
+  | { kind: "readback"; caption: string }
   /** Wait until the line containing `match` is being spoken and `chars` of it have been heard. */
   | { kind: "hear"; match: string; chars: number; caption: string }
   /** Wait for the mission to close (Scenario 02 damps out on the server clock). */
@@ -38,11 +40,11 @@ export const DEMO_RESCUE: DemoStep[] = [
   { kind: "idle" },
   { kind: "say", text: "Helios, êtes-vous prêts pour l'allumage TEI ?", caption: "CREW GO POLL · FR" },
   { kind: "idle" },
-  { kind: "say", text: "FIDO, confirm gimbal 314 for the TEI burn.", caption: "FIDO · GIMBAL CHECK" },
+  { kind: "readback", caption: "STEP 1 · VOICE READBACK" },
   { kind: "idle" },
   { kind: "keys", seq: "4", caption: "LOOP 4 · AGC" },
   { kind: "idle" },
-  { kind: "keys", seq: "3742#", caption: "V37 N42 · TEI BURN" },
+  { kind: "keys", seq: "3742#", caption: "V37 N42 · STEP 2 DTMF AUTH" },
   { kind: "idle", quietMs: 1200 },
   { kind: "endframe" },
 ];
@@ -76,6 +78,7 @@ export interface DemoDriver {
   setPace(cps: number): void;
   cutIn(): void;
   say(text: string): void;
+  readback?(): void;
   keys(seq: string): Promise<void>;
   idle(quietMs: number): Promise<void>;
   wait(ms: number): Promise<void>;
@@ -114,6 +117,9 @@ export async function runDemo(steps: DemoStep[], d: DemoDriver, cancelled: () =>
         break;
       case "keys":
         await d.keys(s.seq);
+        break;
+      case "readback":
+        d.readback?.();
         break;
       case "hear":
         await d.hear?.(s.match, s.chars);

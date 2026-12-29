@@ -10,7 +10,7 @@ from server.app import create_app
 from server.debrief import build_debrief, grade_mission, since_reset
 from server.rcs import RcsSpacecraft
 from server.spacecraft import Spacecraft
-from test_helios import ctx, keys, open_session, say, settings  # noqa: F401 (fixtures)
+from test_helios import ctx, keys, open_session, readback, say, settings  # noqa: F401 (fixtures)
 
 FIVE = ["O2 PSI", "BUS B VOLTS", "CABIN TEMP F", "ROLL RATE DEG/S", "RCS PROP %"]
 
@@ -62,6 +62,7 @@ async def test_cryo_debrief_audits_the_whole_rescue(ctx):
     await say(s, "CAPCOM")
     await say(s, "Claire, construis l'adaptateur pour les cartouches.", lang="fr-FR")
     await say(s, "Helios, êtes-vous prêts pour l'allumage TEI?", lang="fr-FR")
+    await readback(s)
     await keys(s, "4")
     await keys(s, "3742#")
     await s._end_task
@@ -87,8 +88,11 @@ async def test_cryo_debrief_audits_the_whole_rescue(ctx):
     at = [next(i for i, t in enumerate(text) if needle in t) for needle in order]
     assert at == sorted(at)
     w = d["wire"]
-    assert w["prompt"] == 4 and w["interrupt"] == 1 and w["dtmf"] == 17 and w["end"] == 1
-    assert w["in"] == 1 + 4 + 1 + 17 and w["language"] >= 1 and w["play"] > 5 and w["ttft_ms_avg"] is not None
+    assert w["prompt"] == 5 and w["interrupt"] == 1 and w["dtmf"] == 17 and w["end"] == 1
+    seal = d["authorization"]
+    assert seal["match_verified"] and seal["via"] == "caller" and seal["mode"] == "single-caller"
+    assert all(any(step in t for t in text) for step in ("TWO-PERSON SNAPSHOT", "STEP 1 VOICE READBACK", "STEP 2 DTMF AUTHORIZATION"))
+    assert w["in"] == 1 + 5 + 1 + 17 and w["language"] >= 1 and w["play"] > 5 and w["ttft_ms_avg"] is not None
     assert w["chars_rolled_back"] == d["barge_ins"][0]["chars"]
 
 

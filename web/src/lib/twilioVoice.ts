@@ -1,4 +1,4 @@
-/** Lazy Twilio Voice SDK (WebRTC) client. Loaded only when the operator chooses "Via Twilio". */
+/** Lazy Twilio Voice SDK (WebRTC) client. Loaded only when the operator dials from Watch Live Calls. */
 export interface VoiceCall {
   sendDigits(d: string): void;
   disconnect(): void;

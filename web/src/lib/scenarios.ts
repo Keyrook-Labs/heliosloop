@@ -2,7 +2,7 @@
  * Mission catalogue for the console: everything that differs between the two
  * crises apart from telemetry, which always comes from the server.
  */
-import { INITIAL_CRAFT, INITIAL_RCS_CRAFT, LOOPS, type Craft, type LoopDef, type ScenarioId } from "./types";
+import { INITIAL_CRAFT, INITIAL_RCS_CRAFT, LOOPS, type Authz, type Craft, type LoopDef, type ScenarioId } from "./types";
 
 export interface Cue {
   label: string;
@@ -96,12 +96,25 @@ export function initialScenario(search: string): ScenarioId {
   return q.get("demo") === "2" || q.get("scenario") === "2" ? 2 : 1;
 }
 
+/** Step 1 of two-person control, addressed to FIDO so it works from any loop. */
+export function readbackOrder(number: string): string {
+  return `FIDO, confirm TEI burn, snapshot ${number}.`;
+}
+
 /** Voice cues for the active loop; on loop 4, the next pending DSKY commands. */
-export function loopCues(loop: number, craft: Craft): Cue[] {
+export function loopCues(loop: number, craft: Craft, authz?: Authz | null): Cue[] {
   const s = scenarioOf(craft.scenario);
-  if (loop !== 4) return s.cues[loop] ?? [];
-  return s.commands
-    .filter(([, , done]) => !done(craft))
-    .slice(0, 2)
-    .map(([code, label]) => ({ label: `KEY ${label} · PRO`, keys: `${code}#` }));
+  const first: Cue[] = [];
+  if (craft.scenario === 1 && craft.outcome === "active" && authz?.snapshot) {
+    if (authz.status === "awaiting_readback") first.push({ label: `Read back: snapshot ${authz.snapshot.number}.`, say: readbackOrder(authz.snapshot.number) });
+    if (authz.status === "stale") first.push({ label: "FIDO, fresh snapshot.", say: "FIDO, give me the burn." });
+  }
+  const rest =
+    loop !== 4
+      ? (s.cues[loop] ?? [])
+      : s.commands
+          .filter(([, , done]) => !done(craft))
+          .slice(0, 2)
+          .map(([code, label]) => ({ label: `KEY ${label} · PRO`, keys: `${code}#` }));
+  return [...first, ...rest].slice(0, 2);
 }

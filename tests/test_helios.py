@@ -88,6 +88,11 @@ async def keys(s: FlightLoopSession, seq: str) -> None:
         await s.wait_idle()
 
 
+async def readback(s: FlightLoopSession) -> None:
+    """Step 1 of two-person control: quote the snapshot FIDO put on the loop."""
+    await say(s, f"FIDO, confirm TEI burn, snapshot {s.authz.snapshot.number}")
+
+
 # ------------------------------------------------------------------------ TwiML
 def _relay(xml: str) -> ET.Element:
     root = ET.fromstring(xml)
@@ -647,6 +652,7 @@ async def test_full_rescue_playthrough_session(ctx):
     assert s.craft.scrubber_rigged
     await say(s, "Helios, êtes-vous prêts pour l'allumage TEI?", lang="fr-FR")
     assert s.craft.capcom_go
+    await readback(s)
     await keys(s, "4")
     wire.clear()
     await keys(s, "3742#")
@@ -694,3 +700,16 @@ def test_end_to_end_simulator_over_websockets_with_console_feed(settings):
         reset = client.post("/api/sessions/SIM-e2e/reset").json()
         assert reset["ok"] and reset["craft"]["cryo_isolated"] is False
         assert client.get("/api/sessions/SIM-nope").status_code == 404
+
+
+def test_twiml_after_speaks_failover_on_relay_error(settings):
+    with TestClient(create_app(settings)) as client:
+        ok = client.post("/twiml/after", data={"CallSid": "CA-after-ok"})
+        assert ok.status_code == 200
+        assert "<Hangup/>" in ok.text and "<Say>" not in ok.text
+        err = client.post(
+            "/twiml/after",
+            data={"CallSid": "CA-after-err", "ErrorCode": "64101", "ErrorMessage": "WebSocket closed"},
+        )
+        assert err.status_code == 200
+        assert "<Say>" in err.text and "voice relay dropped" in err.text.lower() and "<Hangup/>" in err.text

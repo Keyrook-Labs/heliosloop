@@ -1,11 +1,13 @@
 """Redacted mission wire log and telemetry audit: the ``heliosloop.audit/v1`` export.
 
 Redaction happens here, before anything leaves the server. Phone numbers keep
-their last four digits; ``accountSid``, Twilio SIDs and tokens, LLM keys and the
-server's own configured secrets are masked. Invisible characters cannot split
-any of them past the patterns. ``build_audit`` is pure: it takes
-the records behind the flight director debrief plus the recorded
-ConversationRelay frames.
+their last four digits, whether written, spoken as number words or keyed on the
+keypad; call SIDs read ``CA…last4``; ``accountSid``, other Twilio SIDs and tokens,
+LLM keys and the server's own configured secrets are masked. Invisible characters
+cannot split any of them past the patterns. The live console uses the same spans
+with its own masks (``redact_console``). ``build_audit`` is pure: it takes the
+records behind the flight director debrief plus the recorded ConversationRelay
+frames.
 """
 from __future__ import annotations
 
@@ -14,14 +16,15 @@ import re
 import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .config import Settings
-from .debrief import build_debrief
+from .debrief import build_debrief, keyed_number_positions
 from .spacecraft import Spacecraft
 
 SCHEMA = "heliosloop.audit/v1"
 MASK = "••••"
+PHONE_REDACTED = "[PHONE REDACTED]"
 MIN_SECRET_LEN = 6  # masking a shorter configured value would eat ordinary words
 WIRE_TYPES = ("setup", "prompt", "interrupt", "dtmf", "text", "play", "language", "config", "end")
 # Caller and agent speech is stored as sent, like the transcript, and redacted on export, where a
@@ -35,6 +38,7 @@ _SECRET_KEYS = frozenset(
      "authorization", "signature", "xtwiliosignature", "consolekey", "consoleapikey", "accesstoken", "jwt"}
 )
 _NAME_KEYS = frozenset({"callername"})
+_CALL_KEYS = frozenset({"callsid", "parentcallsid"})
 
 # Credential shapes. Where a pattern has a group ``s``, only that part is masked.
 _CREDENTIALS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -47,14 +51,19 @@ _CREDENTIALS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"://(?P<s>[^/\s:@\"']+:[^/\s@\"']+)@"), MASK),  # URL user:password
     (re.compile(r"(?i)[?&](?:key|token|auth|auth_token|api_key|apikey|access_token|signature)=(?P<s>[^&\s\"'<>]+)"), MASK),
 )
+# What people and speech-to-text put between the groups of a number: "415 - 555 - 0142", "415, 555, 0142".
+_SEP = r"(?:\s{0,2}[.,-]?\s{0,2})"
+# A call SID names one caller's call. Four characters are enough to tell calls apart.
+_CALL_SID = re.compile(r"(?<![A-Za-z0-9])CA[0-9a-fA-F]{8,}")
 # Telemetry, MET stamps (104:12:08), DSKY keystrokes and session ids must not match.
 _PHONE = re.compile(
     r"\+\d(?:[\s().-]{0,2}\d){6,14}(?!\d)"  # +1 (415) 555-0100
     r"|(?<![\w.+-])(?<!browser:)(?:"  # a simulator caller id is random hex, sometimes all digits
-    r"(?:1[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-]?)\d{3}[\s.-]?\d{4}"  # 415-555-0100
+    rf"(?:1{_SEP})?(?:\(\d{{3}}\){_SEP}|\d{{3}}{_SEP})\d{{3}}{_SEP}\d{{4}}"  # 415-555-0100
     r"|00(?:[\s.-]?\d){8,15}"  # 0044 20 7946 0958
     r"|(?=0(?:[\s.-]?\d){8})0\d{1,4}(?:[\s.-]\d{2,4}){2,4}"  # 06 12 34 56 78
-    r"|\d{3}-\d{4}(?!-)"  # 555-0100
+    r"|\d{3}\s?-\s?\d{4}(?![\d-])"  # 555-0100
+    r"|\d{3}[\s.]\d{4}(?![\d.:/-])"  # 555 0100, 555.0100
     r"|\d{7,15}"  # 5550100
     r")(?!\w)"
 )
@@ -62,8 +71,31 @@ _PHONE = re.compile(
 # Planted inside a number or a key, a character that renders as nothing splits it past every pattern.
 # These are the invisible ones outside Unicode's format (Cf) and control (Cc) categories.
 _IGNORABLE = re.compile(
-    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]"
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]"
 )
+
+# A number read out a digit at a time: "five five five zero one nine nine", "5 5 5 0 1 9 9",
+# "four fifteen double five", "zéro six douze". Speech-to-text writes all of these.
+_UNITS = {
+    "zero": 0, "oh": 0, "o": 0, "nought": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "fife": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "niner": 9, "zéro": 0, "un": 1, "une": 1, "deux": 2,
+    "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9,
+}
+_PAIRS = {
+    **{w: n for n, w in enumerate("ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 10)},
+    **{w: n for n, w in enumerate("dix onze douze treize quatorze quinze seize".split(), 10)},
+}
+_TENS = {
+    **{w: n * 10 for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)},
+    **{w: n * 10 for n, w in enumerate("vingt trente quarante cinquante soixante".split(), 2)},
+}
+_REPEATS = {"double": 2, "triple": 3}
+_HUNDRED = ("hundred", "cent")
+_WORDS = sorted([*_UNITS, *_PAIRS, *_TENS, *_REPEATS, *_HUNDRED], key=len, reverse=True)
+_NUMERAL = re.compile(rf"(?<!\w)(?:\d+|{'|'.join(_WORDS)})(?!\w)", re.I)
+# What may sit between two digits of one number. A decimal point (38.4) ends it.
+_GAP = re.compile(r"(?:[\s,()-]|\.(?=\s)|\b(?:dash|hyphen|and|then|uh|um|erm)\b)*", re.I)
+MIN_PHONE_DIGITS = 7
 
 Secrets = tuple[tuple[str, str], ...]  # (configured value, replacement)
 Span = tuple[int, int, str]  # (start, end, replacement)
@@ -71,6 +103,60 @@ Span = tuple[int, int, str]  # (start, end, replacement)
 
 def _mask_phone(value: str) -> str:
     return f"{MASK} {re.sub(r'[^0-9]', '', value)[-4:]}"
+
+
+def mask_call_sid(value: str) -> str:
+    return f"CA…{value[-4:]}"
+
+
+def mask_caller(value: str) -> str:
+    """A caller id as the live console shows it: ``+1 ••• ••• ••42``."""
+    digits = re.sub(r"[^0-9]", "", value)
+    if len(digits) < MIN_PHONE_DIGITS or value.startswith(("client:", "browser:")):
+        return redact_text(value, phone_mask=lambda _: PHONE_REDACTED)
+    if len(digits) == 10 or (len(digits) == 11 and digits.startswith("1")):
+        return f"+1 ••• ••• ••{digits[-2:]}"
+    return f"+•• ••• ••• ••{digits[-2:]}"
+
+
+def digits_of(words: list[str]) -> tuple[str, int]:
+    """The digits a run of numerals spells, and how many of them were said one at a time."""
+    digits, single, repeat = "", 0, 1
+    for i, raw in enumerate(words):
+        word = raw.lower()
+        if word in _REPEATS:
+            repeat, single = _REPEATS[word], single + 1
+            continue
+        if word.isdigit():
+            said, single = word, single + (len(word) == 1)
+        elif word in _UNITS:
+            said, single = str(_UNITS[word]), single + 1
+        elif word in _PAIRS:
+            said, single = str(_PAIRS[word]), single + 1
+        elif word in _TENS:  # "fifty five" is 55, "fifty" alone is 50
+            unit = _UNITS.get(words[i + 1].lower()) if i + 1 < len(words) else None
+            said, single = str(_TENS[word] // 10 if unit else _TENS[word]), single + 1
+        else:
+            said = "00"
+        digits, repeat = digits + said * repeat, 1
+    return digits, single
+
+
+def _spoken_numbers(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, digits) of every run that reads like a phone number said digit by digit."""
+    runs: list[list[re.Match[str]]] = []
+    for m in _NUMERAL.finditer(text):
+        if runs and _GAP.fullmatch(text, runs[-1][-1].end(), m.start()):
+            runs[-1].append(m)
+        else:
+            runs.append([m])
+    found = []
+    for run in runs:
+        digits, single = digits_of([m.group() for m in run])
+        # Three single numerals at least: "2026-12-29" and "1971-1972" are not numbers anyone reads out.
+        if len(digits) >= MIN_PHONE_DIGITS and single >= 3:
+            found.append((run[0].start(), run[-1].end(), digits))
+    return found
 
 
 def _mask_credential(value: str) -> str:
@@ -96,16 +182,19 @@ def configured_secrets(settings: Settings) -> Secrets:
     return tuple(pairs)
 
 
+PhoneMask = Callable[[str], str]
+
+
 def _as_displayed(text: str) -> tuple[str, list[int]]:
     """``text`` as a reader sees it, and the index in ``text`` that each of its characters came from.
 
-    Invisible characters are dropped, compatibility forms (full width and the like) are folded
-    and every dash reads as ``-``.
+    Invisible characters and stray combining marks are dropped, compatibility forms (full width
+    and the like) are folded and every dash reads as ``-``.
     """
     view: list[str] = []
     origin: list[int] = []
     for i, char in enumerate(text):
-        if _IGNORABLE.match(char) or (unicodedata.category(char) in ("Cf", "Cc") and char not in "\t\n\r"):
+        if _IGNORABLE.match(char) or (unicodedata.category(char) in ("Cf", "Cc", "Mn", "Me") and char not in "\t\n\r"):
             continue
         for c in unicodedata.normalize("NFKC", char):
             view.append("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c)
@@ -113,7 +202,7 @@ def _as_displayed(text: str) -> tuple[str, list[int]]:
     return "".join(view), origin
 
 
-def _matches(text: str, configured: Secrets) -> list[Span]:
+def _matches(text: str, configured: Secrets, phone_mask: PhoneMask) -> list[Span]:
     spans: list[Span] = []
     for value, mask in configured:
         at = text.find(value) if value else -1
@@ -123,11 +212,13 @@ def _matches(text: str, configured: Secrets) -> list[Span]:
     for pattern, mask in _CREDENTIALS:
         group = "s" if "s" in pattern.groupindex else 0
         spans += [(*m.span(group), mask) for m in pattern.finditer(text)]
-    spans += [(*m.span(), _mask_phone(m.group())) for m in _PHONE.finditer(text)]
+    spans += [(*m.span(), mask_call_sid(m.group())) for m in _CALL_SID.finditer(text)]
+    spans += [(*m.span(), phone_mask(m.group())) for m in _PHONE.finditer(text)]
+    spans += [(start, end, phone_mask(digits)) for start, end, digits in _spoken_numbers(text)]
     return spans
 
 
-def find_spans(text: str, configured: Secrets = ()) -> list[Span]:
+def find_spans(text: str, configured: Secrets = (), phone_mask: PhoneMask = _mask_phone) -> list[Span]:
     """Merged spans of ``text`` to mask, found by reading it both as displayed and as written.
 
     Offsets are into ``text`` itself, so only the masked parts of it change.
@@ -136,8 +227,8 @@ def find_spans(text: str, configured: Secrets = ()) -> list[Span]:
     view, origin = _as_displayed(text)
     if view != text:
         values = tuple((_as_displayed(value)[0], mask) for value, mask in configured)
-        spans = [(origin[s], origin[e - 1] + 1, mask) for s, e, mask in _matches(view, values)]
-    spans += _matches(text, configured)
+        spans = [(origin[s], origin[e - 1] + 1, mask) for s, e, mask in _matches(view, values, phone_mask)]
+    spans += _matches(text, configured, phone_mask)
     merged: list[Span] = []
     for start, end, mask in sorted(spans, key=lambda s: (s[0], -s[1])):
         if merged and start < merged[-1][1]:
@@ -164,16 +255,16 @@ def apply_spans(chunks: list[str], spans: list[Span]) -> list[str]:
     return out
 
 
-def redact_text(text: str, configured: Secrets = ()) -> str:
-    return apply_spans([text], find_spans(text, configured))[0]
+def redact_text(text: str, configured: Secrets = (), phone_mask: PhoneMask = _mask_phone) -> str:
+    return apply_spans([text], find_spans(text, configured, phone_mask))[0]
 
 
-def redact(value: Any, configured: Secrets = (), key: str = "") -> Any:
+def redact(value: Any, configured: Secrets = (), key: str = "", console: bool = False) -> Any:
     """Redact a JSON-like value recursively. Key names catch what patterns cannot."""
     if isinstance(value, dict):
-        return {redact_text(str(k), configured): redact(v, configured, str(k)) for k, v in value.items()}
+        return {redact_text(str(k), configured): redact(v, configured, str(k), console) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [redact(v, configured, key) for v in value]
+        return [redact(v, configured, key, console) for v in value]
     if value is None or isinstance(value, bool) or value == "":
         return value
     if isinstance(value, float) and not math.isfinite(value):
@@ -185,9 +276,45 @@ def redact(value: Any, configured: Secrets = (), key: str = "") -> Any:
         return MASK
     if name in _IDENTITY_KEYS:
         text = str(value)
-        if sum(c.isdigit() for c in text) >= 7 and not text.startswith(("client:", "browser:")):
-            return _mask_phone(text)
-    return redact_text(value, configured) if isinstance(value, str) else value
+        if sum(c.isdigit() for c in text) >= MIN_PHONE_DIGITS and not text.startswith(("client:", "browser:")):
+            return mask_caller(text) if console else _mask_phone(text)
+    if console and name in _CALL_KEYS and not str(value).startswith(("SIM-", "CA…")):
+        return mask_call_sid(str(value))
+    if not isinstance(value, str):
+        return value
+    return redact_text(value, configured, (lambda _: PHONE_REDACTED) if console else _mask_phone)
+
+
+def open_number_at(text: str) -> int:
+    """Where the end of a half-streamed reply starts to read like a number, else ``len(text)``."""
+    cut = len(text)
+    if text and not text[-1].isspace():  # a word still arriving may turn out to be a numeral
+        cut = max(text.rfind(" "), text.rfind("\n")) + 1
+    last: re.Match[str] | None = None
+    for m in reversed(list(_NUMERAL.finditer(text, 0, cut))):
+        if not _GAP.fullmatch(text, m.end(), cut if last is None else last.start()):
+            break
+        last = m
+    if last is not None:
+        cut = last.start()
+    while cut and text[cut - 1] in "+( ":
+        cut -= 1
+    return cut
+
+
+def redact_console(value: Any, configured: Secrets = ()) -> Any:
+    """What a live console subscriber may see of a frame or a session view."""
+    return redact(value, configured, console=True)
+
+
+def redact_entry(entry: dict[str, Any], configured: Secrets = ()) -> dict[str, Any]:
+    """A transcript line for the console. A barge-in can cut a number in two, so both halves are read as one."""
+    text, tail = str(entry.get("text", "")), str(entry.get("rolled_back_tail", ""))
+    chunks = [text, f" {tail}" if tail else ""]
+    heard, unheard = apply_spans(chunks, find_spans("".join(chunks), configured, lambda _: PHONE_REDACTED))
+    out = {k: v for k, v in entry.items() if k != "session_id"}
+    out.update(text=heard, rolled_back_tail=unheard[1:] if unheard.startswith(" ") else unheard)
+    return out
 
 
 # ------------------------------------------------------------------ wire log
@@ -215,7 +342,7 @@ def _language_switches(rows: list[dict[str, Any]]) -> dict[int, tuple[str, str]]
     return switches
 
 
-def _redact_heard(heard: str, spoken: list[tuple[str, list[Span]]], configured: Secrets) -> str:
+def redact_heard(heard: str, spoken: list[tuple[str, list[Span]]], configured: Secrets, phone_mask: PhoneMask = _mask_phone) -> str:
     """Mask a barge-in's heard text with the spans of the whole reply: it can stop mid-number."""
     view, origin = _as_displayed(heard)  # Twilio need not echo the invisible characters we sent
     for full, spans in reversed(spoken):
@@ -228,7 +355,7 @@ def _redact_heard(heard: str, spoken: list[tuple[str, list[Span]]], configured: 
                 if hit:
                     inside.append((hit[0], hit[-1] + 1, mask))
             return apply_spans([heard], inside)[0]
-    return redact_text(heard, configured)
+    return redact_text(heard, configured, phone_mask)
 
 
 def _redact_speech(rows: list[dict[str, Any]], configured: Secrets) -> list[dict[str, Any]]:
@@ -257,9 +384,34 @@ def _redact_speech(rows: list[dict[str, Any]], configured: Secrets) -> list[dict
         elif row["dir"] == "in" and kind in ("prompt", "interrupt"):
             close_reply()  # a reply cut off mid-stream never sends last=true
             if kind == "interrupt" and "utteranceUntilInterrupt" in frame:
-                frame["utteranceUntilInterrupt"] = _redact_heard(str(frame["utteranceUntilInterrupt"]), spoken, configured)
+                frame["utteranceUntilInterrupt"] = redact_heard(str(frame["utteranceUntilInterrupt"]), spoken, configured)
     close_reply()
+    _redact_split_prompts(rows, frames, configured)
+    _redact_keyed(rows, frames)
     return frames
+
+
+def _redact_split_prompts(rows: list[dict[str, Any]], frames: list[dict[str, Any]], configured: Secrets) -> None:
+    """A caller who pauses mid-number arrives as two prompts: read the caller's side as one utterance."""
+    said = [
+        i for i, (row, f) in enumerate(zip(rows, frames))
+        if row["dir"] == "in" and f.get("type") == "prompt" and f.get("last", True) and isinstance(f.get("voicePrompt"), str)
+    ]
+    chunks = [(" " if n else "") + frames[i]["voicePrompt"] for n, i in enumerate(said)]
+    for n, (i, chunk) in enumerate(zip(said, apply_spans(chunks, find_spans("".join(chunks), configured)))):
+        frames[i]["voicePrompt"] = chunk[1:] if n and chunk.startswith(" ") else chunk
+
+
+def _redact_keyed(rows: list[dict[str, Any]], frames: list[dict[str, Any]]) -> None:
+    """A number keyed on the keypad arrives one ``dtmf`` frame per digit. A spoken turn ends a run."""
+    keys: list[tuple[str, None]] = []
+    at: list[int] = []  # index in ``frames`` of each key, -1 for a spoken turn
+    for i, (row, f) in enumerate(zip(rows, frames)):
+        if row["dir"] == "in" and f.get("type") in ("dtmf", "prompt"):
+            keys.append((str(f.get("digit", "")) if f["type"] == "dtmf" else "#", None))
+            at.append(i if f["type"] == "dtmf" else -1)
+    for n in keyed_number_positions(keys):
+        frames[at[n]]["digit"] = "\u2022"
 
 
 # -------------------------------------------------------------------- export
@@ -308,6 +460,7 @@ def build_audit(
         "procedure_steps": debrief["checklist"],
         "dsky": {"commands": debrief["dsky"], "keystrokes": debrief["dtmf"], "keys": debrief["dtmf_keys"], "opr_errors": debrief["opr_errors"]},
         "barge_ins": debrief["barge_ins"],
+        "authorization": debrief["authorization"],
         "timeline": debrief["audit"],
         "wire": {
             "protocol": "Twilio ConversationRelay",
@@ -317,11 +470,16 @@ def build_audit(
         },
         "redaction": {
             "applied": "server-side",
-            "phone_numbers": "last four digits kept",
+            "phone_numbers": "last four digits kept, including numbers spoken as words or keyed on the keypad",
+            "call_sids": "CA… and the last four characters",
             "credentials": "accountSid, Twilio SIDs and tokens, LLM API keys and configured secrets masked",
         },
     }
-    return redact(document, configured)
+    out = redact(document, configured)
+    # The server builds this line from keypad events, with numbers keyed there already hidden
+    # (server/debrief.py); read as text, a run of loop keys would look like a phone number.
+    out["dsky"]["keystrokes"] = debrief["dtmf"]
+    return out
 
 
 def audit_filename(scenario: int, session_id: str) -> str:

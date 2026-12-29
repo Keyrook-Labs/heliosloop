@@ -8,6 +8,7 @@
  */
 export const END_FRAME_NOTICE = "LOOP CLOSED · END FRAME RECEIVED";
 export const DEMO_COMPLETE_CUE = "DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR";
+export const LISTENING_LEGEND = "Listening for live Twilio PSTN calls...";
 export const NOTICE_MS = 3800;
 export const DEMO_COMPLETE_MS = 6000;
 
@@ -18,6 +19,8 @@ export interface BannerSources {
   /** The walkthrough's step caption or completion cue, or "". */
   demo: string;
   foleyMuted: boolean;
+  /** Watch Live Calls is on and no call has arrived yet. */
+  awaitingCall?: boolean;
 }
 
 export interface Banner {
@@ -27,10 +30,11 @@ export interface Banner {
   ms: number | null;
 }
 
-export function banner({ notice, listening, demo, foleyMuted }: BannerSources): Banner {
+export function banner({ notice, listening, demo, foleyMuted, awaitingCall = false }: BannerSources): Banner {
   if (notice) return { kind: "notice", text: notice, ms: NOTICE_MS };
   if (listening) return { kind: "mic", text: "MIC HOT · RELEASE TO SEND", ms: null };
   if (demo) return { kind: "demo", text: demo, ms: demo === DEMO_COMPLETE_CUE ? DEMO_COMPLETE_MS : null };
+  if (awaitingCall) return { kind: "standby", text: LISTENING_LEGEND, ms: null };
   // A muted console says so whenever the bar has nothing more urgent to report.
   return { kind: "standby", text: foleyMuted ? "COMM FOLEY MUTED · M" : "", ms: null };
 }

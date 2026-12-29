@@ -1,21 +1,27 @@
-"""Capture the 1280x800 console screenshots with headless Chrome over CDP.
+"""Capture the console screenshots with headless Chrome over CDP.
 
-Four shots: the Scenario 01 crisis (barge-in plus procedure cross-link), the
-Scenario 02 crisis (argument cut off, Manifold C closed, GNC reading back
-V37 N41), the ``?demo=1`` rescue end state with its completion cue, and the
-Flight Director debrief filed after the ``?demo=2`` Scenario 02 rescue. The run
-fails on any console error, failed request, HTTP status >= 400, clipped layout,
-an unexpected mission outcome or a walkthrough that does not show the END FRAME
-notice and then the completion cue. The Scenario 02 crisis holds its order until
-the roll has built to 7.2 deg/s, so the run takes a few minutes. Chrome is closed
-over CDP (``Browser.close``).
+Six shots, plus live checks. At 1280x800: the Scenario 01 crisis (barge-in plus procedure
+cross-link), the Scenario 02 crisis (argument cut off, Manifold C closed, GNC
+reading back V37 N41), two-person control awaiting the co-pilot, the ``?demo=1``
+rescue end state with its seal and completion cue, and the Flight Director
+debrief filed after the ``?demo=2`` Scenario 02 rescue. At 1024 px: the
+side-by-side window. The run also turns on Watch Live Calls, checks that it
+ignores a simulator call, follows a stand-in PSTN call on ``/ws/relay`` and
+never shows the caller's number or CallSid, and authorizes a burn from the
+phone-sized co-pilot pad. It fails on any console error,
+failed request, HTTP status >= 400, clipped layout, an unexpected mission
+outcome or a walkthrough that does not show the END FRAME notice and then the
+completion cue. The Scenario 02 crisis holds its order until the roll has built
+to 7.2 deg/s, so the run takes a few minutes. Chrome is closed over CDP
+(``Browser.close``).
 
     .venv/bin/python scripts/capture_screenshots.py [out_dir]
 
 Requires ``web/dist`` (run ``npm run build`` in web/) and Google Chrome.
 By default it starts its own server on a free port with a throwaway database.
 
-    HELIOS_SHOT_URL      drive an already running server instead (needs HELIOS_TIME_SCALE=1)
+    HELIOS_SHOT_URL      drive an already running server instead (needs HELIOS_TIME_SCALE=1,
+                         TWILIO_VALIDATE_SIGNATURE=false and no CONSOLE_API_KEY)
     HELIOS_SHOT_PROFILE  Chrome --user-data-dir (removed afterwards either way)
 """
 from __future__ import annotations
@@ -167,6 +173,22 @@ OVERFLOW_JS = """
 """
 
 
+# Narrow windows may scroll down, never sideways: nothing past either edge, nothing cut off inside a panel.
+NARROW_JS = """
+(() => {
+  const out = [];
+  if (document.documentElement.scrollWidth > innerWidth) out.push(`page wider than the window: ${document.documentElement.scrollWidth}`);
+  const sel = '.panel, .card, .ledger-step, .two-person, .ledger-foot, .crt-bezel, .gauge, .masthead > *, .btn, .tbtn, .loopkey, .key, .linkline';
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect();
+    if (r.width && (r.right > innerWidth + 0.5 || r.left < -0.5)) out.push(`${el.className} offscreen`);
+    if (el.clientWidth && el.scrollWidth > el.clientWidth + 2) out.push(`${el.className} h-overflow ${el.scrollWidth}>${el.clientWidth}`);
+  }
+  return out;
+})()
+"""
+
+
 async def check_layout(cdp: CDP, label: str) -> None:
     clipped = await cdp.js(OVERFLOW_JS) + await cdp.js(TRUNCATED_JS)
     print(f"{label} layout:", "clean" if not clipped else json.dumps(clipped))
@@ -230,6 +252,140 @@ async def fly_rcs_crisis(cdp: CDP, base: str) -> None:
     await asyncio.sleep(0.25)
 
 
+async def watch_live(cdp: CDP, base: str) -> None:
+    """Watch Live Calls: ignores the simulator, follows a PSTN call, shows no caller data."""
+    await cdp.open(f"{base}/")
+    await cdp.js("[...document.querySelectorAll('.tbtn')].find(b => b.textContent.includes('Watch Live Calls')).click()")
+    listening = "document.querySelector('.crt-standby-label')?.textContent === 'Listening for live Twilio PSTN calls...'"
+    await cdp.wait_for(listening, timeout=10)
+    ws_base = base.replace("http", "ws", 1)
+    call_sid, number = "CA" + "5e" * 16, "+14155550142"  # a stand-in: assembled here, never a real call
+    async with websockets.connect(f"{ws_base}/ws/sim") as sim:
+        await sim.send(json.dumps({"type": "setup", "callSid": "SIM-watch000000", "from": "browser:other", "customParameters": {}}))
+        await asyncio.sleep(1.0)
+        if not await cdp.js(listening):
+            raise RuntimeError("Watch Live Calls followed a simulator call")
+        async with websockets.connect(f"{ws_base}/ws/relay") as phone:
+            await phone.send(json.dumps({"type": "setup", "callSid": call_sid, "from": number, "customParameters": {}}))
+            await asyncio.sleep(0.5)
+            await phone.send(json.dumps({"type": "prompt", "voicePrompt": "EECOM, my number is five five five zero one nine nine", "last": True}))
+            await cdp.wait_for("document.querySelector('.status-text').textContent === 'PSTN LIVE · TWILIO'", timeout=10)
+            await cdp.wait_for("document.querySelector('.paper').textContent.includes('[PHONE REDACTED]')", timeout=10)
+            await cdp.js("[...document.querySelectorAll('.mast-actions .btn')].find(b => b.textContent === 'Protocol Inspector').click()")
+            await asyncio.sleep(0.5)
+            page = await cdp.js("document.body.innerText + [...document.querySelectorAll('[title]')].map(e => e.title).join(' ')")
+            leaks = [x for x in (call_sid, number, number[1:], "five five five zero one nine nine") if x in page]
+            if leaks:
+                raise RuntimeError(f"live console leaked caller data: {len(leaks)} value(s)")
+    print("watch live calls: ignored SIM, followed PSTN, caller data masked")
+
+
+async def check_copilot_pad(cdp: CDP, base: str) -> None:
+    """True two-person mode: the caller reads the snapshot back, a phone-sized co-pilot pad authorizes."""
+    sid, heard = "SIM-c0917070ad00", []
+    async with websockets.connect(f"{base.replace('http', 'ws', 1)}/ws/sim") as caller:
+
+        async def listen() -> None:
+            async for raw in caller:
+                heard.append(json.loads(raw))
+
+        async def send(**frame) -> None:
+            await caller.send(json.dumps(frame))
+            await asyncio.sleep(0.3)
+
+        def api(path: str, method: str = "GET") -> dict:
+            return json.loads(urllib.request.urlopen(urllib.request.Request(f"{base}{path}", method=method), timeout=10).read())
+
+        pump = asyncio.create_task(listen())
+        await send(type="setup", callSid=sid, customParameters={}, **{"from": "browser:caller"})
+        for digit in "42102#2508#":
+            await send(type="dtmf", digit=digit)
+        for line in ("CAPCOM", "Claire, rig the scrubber adapter", "Claire, are you go for TEI?"):
+            await send(type="prompt", voicePrompt=line, last=True)
+        link = api(f"/api/sessions/{sid}/copilot", "POST")
+        number = api(f"/api/sessions/{sid}")["authz"]["snapshot"]["number"]
+        await cdp.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=False)
+        await cdp.call("Page.navigate", url=base + link["path"])
+        await cdp.wait_for("document.querySelector('.copilot-card b')?.textContent.startsWith('SNAP-T')", timeout=15)
+        await send(type="prompt", voicePrompt=f"confirm TEI burn, snapshot {number}", last=True)
+        await cdp.wait_for("document.querySelector('.copilot-card').textContent.includes('READBACK ✓')", timeout=10)
+        for key in "3742#":
+            await cdp.js(f"[...document.querySelectorAll('.copilot-pad .key')].find(b => b.textContent === '{key}').click()")
+            await asyncio.sleep(0.15)
+        await cdp.wait_for("document.querySelector('.copilot-status')?.textContent.includes('MATCH VERIFIED')", timeout=10)
+        clipped = await cdp.js(NARROW_JS)
+        if clipped:
+            raise RuntimeError(f"co-pilot pad at 390 px: {clipped}")
+        deadline = time.time() + 30  # the server hangs up once the sign-off has had time to play
+        while not any(f["type"] == "end" for f in heard):
+            if time.time() > deadline:
+                raise RuntimeError("no end frame after the co-pilot authorized the burn")
+            await asyncio.sleep(0.5)
+        pump.cancel()
+    print("co-pilot pad: readback seen, 3742# accepted, seal verified, call hung up")
+    await cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+
+
+async def fly_two_person(cdp: CDP, base: str) -> None:
+    """Scenario 01 up to step 2: snapshot proposed, voice readback bound, awaiting the co-pilot."""
+    await cdp.open(f"{base}/")
+    await cdp.js("window.heliosLoop.open()")
+    await asyncio.sleep(1.2)
+    await cdp.js("window.heliosLoop.setPace(90)")
+    await cdp.wait_for("!window.heliosLoop.busy()", timeout=60)
+    for keys in ("42102#", "2508#"):
+        await cdp.js(f"window.heliosLoop.keys('{keys}')")
+        await asyncio.sleep(0.6)
+        await cdp.wait_for("!window.heliosLoop.busy()")
+    for line in ("CAPCOM, FLIGHT.", "Claire, respire. Construis l'adaptateur pour les cartouches.", "Helios, êtes-vous prêts pour l'allumage TEI ?"):
+        await order(cdp, line)
+    await cdp.wait_for("window.heliosLoop.state().view.authz.status === 'awaiting_readback' && !window.heliosLoop.busy()", timeout=60)
+    await cdp.js("document.querySelector('button.tp-link').click()")
+    await cdp.wait_for("Boolean(document.querySelector('a.tp-link'))", timeout=10)
+    number = await cdp.js("window.heliosLoop.state().view.authz.snapshot.number")
+    await order(cdp, f"FIDO, confirm TEI burn, snapshot {number}.")
+    await cdp.wait_for("window.heliosLoop.state().view.authz.status === 'awaiting_dtmf' && !window.heliosLoop.busy()", timeout=30)
+    await asyncio.sleep(4.2)  # let the "link copied" notice leave the caption bar
+
+
+async def check_narrow(cdp: CDP, width: int) -> None:
+    await cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=800, deviceScaleFactor=1, mobile=False)
+    await asyncio.sleep(0.6)
+    clipped = await cdp.js(NARROW_JS)
+    print(f"{width}x800 layout:", "clean" if not clipped else json.dumps(clipped))
+    if clipped:
+        raise RuntimeError(f"{width}x800: clipped layout {clipped}")
+
+
+async def check_side_by_side(cdp: CDP, out: Path) -> None:
+    """The same mission in 960 and 1024 px windows: scrolls down, never clips."""
+    await check_narrow(cdp, 960)
+    await check_narrow(cdp, 1024)
+    height = await cdp.js("document.documentElement.scrollHeight")
+    r = await cdp.call("Page.captureScreenshot", format="png", captureBeyondViewport=True, clip={"x": 0, "y": 0, "width": 1024, "height": height, "scale": 1})
+    path = out / "screenshot-side-by-side.png"
+    path.write_bytes(base64.b64decode(r["data"]))
+    print(f"wrote {path}")
+    await cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+
+
+async def check_seal(cdp: CDP) -> None:
+    """The flown burn carries its two-person seal on the console and in the debrief, at both widths."""
+    badge = await cdp.js("document.querySelector('.two-person.sealed')?.innerText ?? ''")
+    if not all(part in badge for part in ("TWO-PERSON SEAL", "MATCH VERIFIED", "SNAP-T", "RB ", "DTMF ")):
+        raise RuntimeError(f"two-person seal missing from the ledger: {badge!r}")
+    await cdp.js("window.heliosLoop.debrief()")
+    await cdp.wait_for("document.querySelector('.tty-seal') !== null", timeout=15)
+    proof = await cdp.js("document.querySelector('.tty-seal').innerText")
+    if not all(part in proof for part in ("SNAP-T", "HASH ", "3742#", "MATCH VERIFIED")):
+        raise RuntimeError(f"debrief lacks the authorization proof: {proof!r}")
+    await check_narrow(cdp, 1024)
+    await cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+    await cdp.js("document.querySelector('[data-action=close]').click()")
+    await asyncio.sleep(0.3)
+    print("two-person seal: on the ledger and in the debrief")
+
+
 async def drive(base: str, cdp_port: int, out: Path) -> None:
     targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json").read())
     page = next(t for t in targets if t["type"] == "page")
@@ -261,12 +417,19 @@ async def drive(base: str, cdp_port: int, out: Path) -> None:
         await check_layout(cdp, "rcs crisis")
         await cdp.shot(out / "screenshot-scenario2.png")
 
-        # 3. Scenario 01 rescue.
+        # 3. Two-person control, then the same mission in a side-by-side window.
+        await fly_two_person(cdp, base)
+        await check_layout(cdp, "two-person")
+        await cdp.shot(out / "screenshot-two-person.png")
+        await check_side_by_side(cdp, out)
+
+        # 4. Scenario 01 rescue.
         await fly_demo(cdp, base, 1, "splashdown")
         await check_layout(cdp, "rescue")
         await cdp.shot(out / "screenshot-console.png")
+        await check_seal(cdp)
 
-        # 4. Scenario 02 rescue, then file its debrief from the recovery banner.
+        # 5. Scenario 02 rescue, then file its debrief from the recovery banner.
         await fly_demo(cdp, base, 2, "recovered")
         await check_layout(cdp, "rcs recovered")
         await cdp.js("document.querySelector('.crt-outcome-file').click()")
@@ -274,6 +437,12 @@ async def drive(base: str, cdp_port: int, out: Path) -> None:
         await asyncio.sleep(0.5)
         await check_layout(cdp, "debrief")
         await cdp.shot(out / "screenshot-debrief.png")
+
+        # 6. Watch Live Calls with a stand-in PSTN call.
+        await watch_live(cdp, base)
+
+        # 7. The second authorizer's pad.
+        await check_copilot_pad(cdp, base)
 
         await cdp.js("true")  # drain any trailing events
         if cdp.errors:
@@ -306,6 +475,10 @@ def main() -> int:
                 "LLM_PROVIDER": "mock",
                 "TWILIO_VALIDATE_SIGNATURE": "false",
                 "HELIOS_TIME_SCALE": "1",
+                # Keyless and numberless whatever the shell has: the live-feed check needs an open
+                # feed, and no real number belongs in a screenshot.
+                "CONSOLE_API_KEY": "",
+                "TWILIO_PHONE_NUMBER": "",
             }
             server = subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "server.app:app", "--host", "127.0.0.1", "--port", str(port), "--workers", "1"],

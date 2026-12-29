@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from server.app import VERSION, create_app
 from server.audit import SCHEMA, audit_filename, build_audit, configured_secrets, redact, redact_text
 from server.spacecraft import Spacecraft
-from test_helios import ctx, keys, open_session, say, settings  # noqa: F401 (fixtures)
+from test_helios import ctx, keys, open_session, readback, say, settings  # noqa: F401 (fixtures)
 
 CALLER = "+14155550142"
 CALLEE = "+18005550199"
@@ -72,7 +72,6 @@ def test_phone_numbers_keep_only_their_last_four_digits(raw, masked):
         "SIM-012345678901",
         "browser:3f9a1b2c4d",
         "browser:1735815699",
-        "CA0123456789abcdef0123456789abcdef",  # a call SID identifies the call, it is not a credential
         "http://192.168.100.200:8000/audio/comm_beep.wav",
         "Quindar 2525/2475 Hz, en-US-Neural2-F",
         "2026-12-29T05:40:00+00:00",
@@ -90,6 +89,7 @@ def test_mission_text_is_not_mistaken_for_numbers_or_keys(text):
     [
         (ACCOUNT_SID, "AC••••"),
         (API_KEY_SID, "SK••••"),
+        ("CA" + "0123456789abcdef" * 2, "CA…cdef"),  # a call SID names one caller's call
         (f"key {LLM_KEY}.", "key sk-••••."),
         ("sk-proj-AbC123_def", "sk-••••"),
         ("token 0123456789abcdef0123456789abcdef", "token ••••"),
@@ -272,6 +272,7 @@ async def test_cryo_o2_audit_export_is_complete_and_redacted(ctx, settings):
     await say(s, "CAPCOM")
     await say(s, "Claire, construis l'adaptateur pour les cartouches.", lang="fr-FR")
     await say(s, "Helios, êtes-vous prêts pour l'allumage TEI?", lang="fr-FR")
+    await readback(s)
     await keys(s, "4")
     await keys(s, "3742#")
     await s._end_task
@@ -305,7 +306,9 @@ async def test_cryo_o2_audit_export_is_complete_and_redacted(ctx, settings):
 
     summary, log = doc["wire"]["summary"], doc["wire"]["frames"]
     assert {"setup", "prompt", "interrupt", "language", "dtmf", "end", "text", "play", "config", "error"} <= {f["type"] for f in log}
-    assert (summary["setup"], summary["prompt"], summary["interrupt"], summary["dtmf"], summary["end"]) == (1, 5, 1, 17, 1)
+    assert (summary["setup"], summary["prompt"], summary["interrupt"], summary["dtmf"], summary["end"]) == (1, 6, 1, 17, 1)
+    seal = doc["authorization"]
+    assert seal["match_verified"] and seal["via"] == "caller" and seal["readback_hash"] and seal["snapshot_id"].startswith("SNAP-T")
     assert summary["frames"] == len(log) == summary["in"] + summary["out"]
     assert [f["seq"] for f in log] == list(range(1, len(log) + 1))
     assert log[0]["type"] == "setup" and all(f["met"] for f in log)
@@ -451,6 +454,6 @@ def test_server_and_web_versions_match(settings):
     web = Path(__file__).resolve().parent.parent / "web"
     package = json.loads((web / "package.json").read_text())
     lock = json.loads((web / "package-lock.json").read_text())
-    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "1.7.0"
+    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "1.8.0"
     with TestClient(create_app(settings)) as client:
-        assert client.get("/api/health").json()["version"] == "1.7.0"
+        assert client.get("/api/health").json()["version"] == "1.8.0"

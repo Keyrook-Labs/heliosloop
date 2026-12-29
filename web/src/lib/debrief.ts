@@ -2,8 +2,9 @@
  * Flight Director debrief on the client: fetches the server's record and typesets
  * it as the plain teletype text that "Copy Mission Log" puts on the clipboard.
  */
+import { redactDebrief } from "./redact";
 import { scenarioOf } from "./scenarios";
-import type { Craft, Level, Outcome } from "./types";
+import type { Craft, Level, Outcome, Seal } from "./types";
 
 export type Grade = "NOMINAL RECOVERY" | "MARGINAL" | "IN PROGRESS" | "ABORT";
 
@@ -39,6 +40,7 @@ export interface Debrief {
   dtmf: string;
   dtmf_keys: number;
   barge_ins: { met: string; speaker: string; method: "voice" | "keypad" | ""; duration_ms: number; chars: number }[];
+  authorization: Seal | null;
   opr_errors: number;
   wire: {
     in: number;
@@ -110,6 +112,7 @@ export function blankDebrief(craft: Craft): Debrief {
     dtmf: "",
     dtmf_keys: 0,
     barge_ins: [],
+    authorization: null,
     opr_errors: 0,
     wire: { in: 0, out: 0, prompt: 0, interrupt: 0, dtmf: 0, text: 0, play: 0, language: 0, config: 0, end: 0, ttft_ms_avg: null, chars_rolled_back: 0 },
   };
@@ -128,6 +131,17 @@ export function crisisId(d: Debrief): string {
 
 export function statusWord(level: Level): string {
   return level === "nominal" ? "NOM" : level.toUpperCase();
+}
+
+/** The seal as label and value pairs, shared by the sheet, the teletype copy and the Markdown report. */
+export function sealLines(s: Seal): [string, string][] {
+  return [
+    ["SNAPSHOT", s.snapshot],
+    ["1 VOICE READBACK", `HASH ${s.readback_hash} · TURN ${s.readback_turn} · MET ${s.readback_met}`],
+    ["2 DTMF AUTH", `${s.code}# · ${s.via_name} · MET ${s.auth_met} · ${s.auth_utc}`],
+    ["MODE", s.mode.toUpperCase()],
+    ["VERIFICATION", `${s.match_verified ? "MATCH VERIFIED" : "NOT VERIFIED"} · SEAL ${s.seal}`],
+  ];
 }
 
 export function wireLines(d: Debrief): [string, string][] {
@@ -173,8 +187,9 @@ const field = (name: string, value: string): string[] => {
   return ttyWrap(value, head.length, TTY_COLUMNS - head.length).map((l, i) => (i ? l : head + l));
 };
 
-/** The whole debrief as 72-column teletype copy. */
-export function teletype(d: Debrief): string {
+/** The whole debrief as 72-column teletype copy, redacted like the Markdown export. */
+export function teletype(record: Debrief, secrets: readonly string[] = []): string {
+  const d = redactDebrief(record, secrets);
   const out: string[] = [
     "HOUSTON MOCR · FLIGHT DIRECTOR POST-INCIDENT SUMMARY",
     `TTY FD/${d.mission} · PRIORITY · MET ${d.met}`,
@@ -200,6 +215,9 @@ export function teletype(d: Debrief): string {
     ...(d.audit.length
       ? d.audit.flatMap((a) => ttyWrap(a.text, 0, TTY_COLUMNS - 19).map((l, i) => (i ? " ".repeat(19) : `${a.met.padEnd(11)}${a.source.padEnd(8)}`) + l))
       : ["NO TRAFFIC LOGGED"]),
+    ...(d.authorization
+      ? [THIN, "TWO-PERSON AUTHORIZATION SEAL", ...sealLines(d.authorization).flatMap(([k, v]) => field(k, v))]
+      : []),
     THIN,
     "TWILIO CONVERSATIONRELAY WIRE",
     ...wireLines(d).flatMap(([k, v]) => field(k, v)),

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
+import { LISTENING_LEGEND } from "../lib/banner";
 import type { CrossLink } from "../lib/crosslink";
 import { scenarioOf } from "../lib/scenarios";
 import type { ScopeDriver } from "../lib/scope";
 import { selectable } from "../lib/selectable";
-import type { Channel, Craft } from "../lib/types";
+import type { Channel, Craft, Seal } from "../lib/types";
 import { AttitudeScope } from "./AttitudeScope";
 
 interface GaugeDef {
@@ -201,9 +202,13 @@ interface Props {
   /** Focused procedure step or interlock: frames the matching tiles and scope. */
   xlink?: CrossLink | null;
   onDebrief?: () => void;
+  /** Two-person seal of a flown burn. */
+  seal?: Seal | null;
+  /** Watch Live Calls is on and no call has arrived: the number to dial ("" if unknown). */
+  awaitingCall?: string | null;
 }
 
-export function TelemetryCRT({ craft, scope, remote, outcome, xlink = null, onDebrief }: Props) {
+export function TelemetryCRT({ craft, scope, remote, outcome, xlink = null, onDebrief, seal = null, awaitingCall = null }: Props) {
   const mission = scenarioOf(craft.scenario);
   const rcs = craft.scenario === 2;
   return (
@@ -230,10 +235,21 @@ export function TelemetryCRT({ craft, scope, remote, outcome, xlink = null, onDe
             {rcs ? <AttitudeScope craft={craft} linked={Boolean(xlink?.arc)} /> : <Trajectory craft={craft} linked={Boolean(xlink?.arc)} />}
           </div>
           <Waveform scope={scope} remote={remote} />
+          {awaitingCall !== null && !outcome && (
+            <div className="crt-standby mono" role="status">
+              <span className="crt-standby-label">{LISTENING_LEGEND}</span>
+              <span>{awaitingCall ? `DIAL ${awaitingCall}` : "DIAL THE CONNECTED TWILIO NUMBER"} · SIMULATOR TRAFFIC IGNORED</span>
+            </div>
+          )}
           {outcome && (
             <div className={`crt-outcome ${outcome.outcome === "splashdown" || outcome.outcome === "recovered" ? "ok" : "bad"}`} role="status">
               <span className="crt-outcome-label">{outcome.label}</span>
               {outcome.debrief && <span className="crt-outcome-debrief">{outcome.debrief}</span>}
+              {seal && (
+                <span className="crt-outcome-seal mono">
+                  TWO-PERSON SEAL ✓ {seal.snapshot_id} · {seal.via === "co-pilot" ? "CO-PILOT" : "CALLER"} DTMF
+                </span>
+              )}
               {onDebrief && (
                 <button type="button" className="crt-outcome-file mono" onClick={onDebrief} {...selectable}>
                   FILE FLIGHT DEBRIEF ▸
