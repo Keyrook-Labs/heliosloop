@@ -11,6 +11,12 @@
 
 ![Flight Director debrief](screenshot-debrief.png)
 
+## New in v1.6
+
+- **Flight Director keyboard deck:** `1`–`4` switch comm loops, `C` barges in, `M` mutes the comm foley and `?` opens a shift keycard engraved like a 1971 console plate. On loop 4 the same digits key the DSKY.
+- **Export Debrief (.md):** the graded debrief downloads as a Markdown post-incident report (verdict, margins, step timeline, `V21 N02` / `V37 N41` DSKY log, `en-US ↔ fr-FR` switches, flight log, wire summary), with phone numbers and credentials stripped in the browser.
+- **Version 1.6.0** on server and web.
+
 ## New in v1.5
 
 - **Exportable, redacted mission wire log:** **Export Wire Log (.json)** in the Protocol Inspector downloads a `heliosloop.audit/v1` record of the call: ConversationRelay frames (`setup`, `prompt`, `interrupt`, `language en-US ↔ fr-FR`, `dtmf`, `end`), the `V21 N02` / `V37 N41` DSKY audit, initial vs final margins, procedure step times and the flight director verdict.
@@ -39,7 +45,7 @@ The spacecraft physics run in real time: O2 vents, Bus B voltage sags, CO2 climb
 
 **Scenario 02** seats GNC, Sam Ibarra, on loop 1. A Service Module jet is stuck on and the stack is rolling toward 12°/s. GNC says isolate Manifold C. FIDO says it's a tank vent and not to. You have to talk over them, order the manifold closed by voice, and key `V37 N41` so the auxiliary thrusters can damp the roll below 0.5°/s. CRT 2 shows an attitude indicator that spins at the live roll rate.
 
-When a mission closes, **Flight Debrief** files the flight director's summary: recovery grade, initial and final margins (O2 pressure, Bus B volts, cabin temperature, roll rate, RCS propellant), the checklist, a time-stamped audit of DSKY commands, keystrokes and barge-ins, and ConversationRelay frame counts. It prints on A4 and copies as teletype text.
+When a mission closes, **Flight Debrief** files the flight director's summary: recovery grade, initial and final margins (O2 pressure, Bus B volts, cabin temperature, roll rate, RCS propellant), the checklist, a time-stamped audit of DSKY commands, keystrokes and barge-ins, and ConversationRelay frame counts. It prints on A4, copies as teletype text and exports as Markdown.
 
 The console ties the voice loop to the hardware. Click a procedure step or a TEI interlock and CRT 2 frames the matching telemetry, the responsible loop key gets a tab, the transcript jumps to the line where the code was read back (or cut off by your barge-in), and the DSKY shows which digits to key. The Protocol Inspector totals TTFT, barge-in rollbacks, language switches and DSKY commands from the live ConversationRelay traffic.
 
@@ -61,7 +67,7 @@ The console ties the voice loop to the hardware. Click a procedure step or a TEI
 
 ## What we're proud of
 
-- 142 pytest + 118 Vitest tests, including full rescues of both scenarios over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
+- 142 pytest + 225 Vitest tests, including full rescues of both scenarios over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
 - The layout fits 1280×800 with no page scrollbars.
 - It plays well with no API keys at all.
 

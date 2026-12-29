@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { DebriefModal } from "./components/DebriefModal";
 import { Dsky } from "./components/Dsky";
 import { FlightStrip } from "./components/FlightStrip";
+import { Keycard } from "./components/Keycard";
 import { MissionSelector } from "./components/MissionSelector";
 import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
@@ -10,14 +11,16 @@ import { TelemetryCRT } from "./components/TelemetryCRT";
 import { exportWireLog, type AuditStatus } from "./lib/auditExport";
 import { crossLink, linkReadout, transcriptMarks, type Focus } from "./lib/crosslink";
 import { blankDebrief, copyText, fetchDebrief, teletype, type Debrief } from "./lib/debrief";
+import { exportDebrief } from "./lib/debriefExport";
 import { demoScenario, demoSteps, runDemo } from "./lib/demo";
 import { dskyGuide } from "./lib/dsky";
-import { isDtmfKey, keyFromKeyboard, playDtmf } from "./lib/dtmf";
+import { isDtmfKey, playDtmf } from "./lib/dtmf";
 import { Foley } from "./lib/foley";
-import { ConsoleFeed, SimRelay, wsBase, type SpeechState } from "./lib/relay";
+import { ConsoleFeed, defaultCuePlayer, SimRelay, wsBase, type SpeechState } from "./lib/relay";
 import { initialScenario, loopCues, scenarioOf, type Cue } from "./lib/scenarios";
 import { ScopeDriver } from "./lib/scope";
 import { selectable } from "./lib/selectable";
+import { routeShortcut } from "./lib/shortcuts";
 import { OsVoice } from "./lib/speech";
 import { initialConsole, reduceConsole, type ConsoleState } from "./lib/state";
 import { hmacBadge } from "./lib/telemetry";
@@ -79,6 +82,9 @@ export default function App() {
   const [debriefError, setDebriefError] = useState("");
   const [debriefNote, setDebriefNote] = useState("");
   const [audit, setAudit] = useState<(AuditStatus & { session: string }) | null>(null);
+  const [keycardOpen, setKeycardOpen] = useState(false);
+  const [foleyMuted, setFoleyMuted] = useState(false);
+  const keycardRef = useRef(false);
   const scenarioRef = useRef<ScenarioId>(scenario);
   const debriefRef = useRef(false);
   const speechRef = useRef<SpeechState | null>(null);
@@ -103,6 +109,7 @@ export default function App() {
   csRef.current = cs;
   speechRef.current = speech;
   debriefRef.current = debriefOpen;
+  keycardRef.current = keycardOpen;
   const view: View | null = cs.view;
   const craft = view?.craft ?? scenarioOf(scenario).initial;
   const loop = view?.loop ?? 1;
@@ -191,7 +198,7 @@ export default function App() {
         onQueue: setQueued,
       },
       voice,
-      undefined,
+      (src) => defaultCuePlayer(src, foley.muted),
       s === 2 ? { scenario: "2" } : {},
     );
     relayRef.current = relay;
@@ -204,7 +211,7 @@ export default function App() {
     });
     feedRef.current = feed;
     feed.connect();
-  }, [closeAll, onConsole, scope, voice]);
+  }, [closeAll, onConsole, scope, voice, foley]);
 
   const openTwilio = useCallback(() => {
     closeAll();
@@ -222,7 +229,7 @@ export default function App() {
     (k: string) => {
       if (!isDtmfKey(k)) return;
       foley.play("dsky-click");
-      playDtmf(k);
+      if (!foley.muted) playDtmf(k);
       setPressedKey(k);
       window.clearTimeout(pressTimer.current);
       pressTimer.current = window.setTimeout(() => setPressedKey(""), 120);
@@ -366,7 +373,16 @@ export default function App() {
     }
   }, [ringTo, consoleKey]);
 
+  const toggleFoley = useCallback(() => {
+    foley.setMuted(!foley.muted);
+    setFoleyMuted(foley.muted);
+    setNotice(foley.muted ? "COMM FOLEY MUTED" : "COMM FOLEY LIVE");
+  }, [foley]);
+
+  const closeKeycard = useCallback(() => setKeycardOpen(false), []);
+
   const openDebrief = useCallback(() => {
+    setKeycardOpen(false);
     setRecord(null);
     setDebriefError("");
     setDebriefNote("");
@@ -402,6 +418,13 @@ export default function App() {
     setDebriefNote(ok ? `COPIED ${text.split("\n").length} LINES` : "CLIPBOARD BLOCKED · USE PRINT");
   }, [record]);
 
+  const exportReport = useCallback(() => {
+    if (!record?.session_id) return;
+    // The transcript only belongs in the report if it is the same session as the sheet.
+    const entries = csRef.current.view?.session.id === record.session_id ? csRef.current.entries : [];
+    setDebriefNote(exportDebrief(record, { entries, filedAt: new Date(), secrets: [consoleKey] }).text);
+  }, [record, consoleKey]);
+
   // The status is tagged with its session, so a new loop never shows the last one's confirmation.
   const exportAudit = useCallback(async () => {
     const session = csRef.current.view?.session.id;
@@ -411,25 +434,47 @@ export default function App() {
     setAudit({ session, ...status });
   }, [consoleKey]);
 
-  // Physical keyboard drives the DSKY keypad when not typing.
+  // The physical keyboard: lib/shortcuts.ts decides what a key means, this only acts on it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (debriefRef.current) {
-        // The sheet is modal: Esc closes it and no keystroke reaches the AGC.
-        if (e.key === "Escape") closeDebrief();
-        return;
-      }
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey) return;
-      const k = keyFromKeyboard(e.key);
-      if (k) {
-        e.preventDefault();
-        pressKey(k);
+      const action = routeShortcut(e, {
+        loopOpen: modeRef.current !== "idle",
+        loop: csRef.current.view?.loop ?? 1,
+        cutInArmed: modeRef.current === "sim" && relayRef.current !== null,
+        keycardOpen: keycardRef.current,
+        debriefOpen: debriefRef.current,
+      });
+      if (!action) return;
+      e.preventDefault();
+      switch (action.kind) {
+        case "loop": // the server reads 1–4 as a loop switch, exactly as it does from a phone
+          pressKey(String(action.loop));
+          break;
+        case "keypad":
+          pressKey(action.key);
+          break;
+        case "cut-in":
+          cutIn();
+          break;
+        case "mute":
+          toggleFoley();
+          break;
+        case "keycard":
+          setKeycardOpen((open) => !open);
+          break;
+        case "close-keycard":
+          closeKeycard();
+          break;
+        case "close-debrief":
+          closeDebrief();
+          break;
+        case "held":
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pressKey, closeDebrief]);
+  }, [pressKey, cutIn, toggleFoley, closeKeycard, closeDebrief]);
 
   // Loop relay clack whenever the active comm loop changes (key, voice or DTMF).
   const lastLoop = useRef(loop);
@@ -574,7 +619,9 @@ export default function App() {
     }
   }
 
-  const caption = notice || (listening ? "MIC HOT · RELEASE TO SEND" : demo);
+  // A muted console says so whenever the caption bar has nothing more urgent to report.
+  const standby = foleyMuted ? "COMM FOLEY MUTED · M" : "";
+  const caption = notice || (listening ? "MIC HOT · RELEASE TO SEND" : demo) || standby;
   const cues = loopCues(loop, craft);
   const loopInfo = mission.loops.find((l) => l.n === loop)!;
   const filed = view !== null && craft.outcome !== "active";
@@ -622,6 +669,21 @@ export default function App() {
           <button type="button" className="btn btn-reset" onClick={resetMission}>
             Reset Mission
           </button>
+          <button
+            type="button"
+            className={`btn btn-toggle btn-keycap ${keycardOpen ? "on" : ""}`}
+            aria-label="Flight Director keycard"
+            aria-haspopup="dialog"
+            aria-expanded={keycardOpen}
+            aria-keyshortcuts="?"
+            title="Flight Director keycard (?)"
+            data-keycard-toggle
+            onClick={() => setKeycardOpen((open) => !open)}
+            {...selectable}
+          >
+            ?
+          </button>
+          {keycardOpen && <Keycard loops={mission.loops} foleyMuted={foleyMuted} onClose={closeKeycard} />}
         </div>
       </header>
 
@@ -631,7 +693,7 @@ export default function App() {
             {/* A long caption takes the whole bar rather than ending in an ellipsis. */}
             <header className={`panel-label ${caption.length > CAPTION_FITS ? "caption-only" : ""}`}>
               <span>HANDSET TRANSPORT</span>
-              <span className={`panel-label-right mono ${demo && !notice ? "demo-caption" : ""}`}>{caption}</span>
+              <span className={`panel-label-right mono ${(demo || caption === standby) && !notice ? "demo-caption" : ""}`}>{caption}</span>
             </header>
             <div className="transport">
               <button type="button" className={`tbtn ${mode === "sim" ? "lit-green" : ""}`} onClick={() => openFlightLoop()}>
@@ -785,7 +847,15 @@ export default function App() {
       </main>
       {debriefOpen &&
         createPortal(
-          <DebriefModal record={record} error={debriefError} note={debriefNote} onClose={closeDebrief} onPrint={() => window.print()} onCopy={() => void copyLog()} />,
+          <DebriefModal
+            record={record}
+            error={debriefError}
+            note={debriefNote}
+            onClose={closeDebrief}
+            onPrint={() => window.print()}
+            onCopy={() => void copyLog()}
+            onExport={exportReport}
+          />,
           document.body,
         )}
     </div>

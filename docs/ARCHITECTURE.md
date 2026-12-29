@@ -52,7 +52,13 @@ Scenario 02 puts GNC on loop 1. Its opening is three lines from two officers (GN
 
 ## Flight director debrief
 
-`GET /api/sessions/{id}/debrief` assembles the record from the spacecraft, the MET-stamped `events` rows since the last reset and the session's frame counters. Real-call sessions need the console key. The console renders it as a sheet that prints on A4 and copies as 72-column teletype text.
+`GET /api/sessions/{id}/debrief` assembles the record from the spacecraft, the MET-stamped `events` rows since the last reset and the session's frame counters. Real-call sessions need the console key. The console renders it as a sheet that prints on A4, copies as 72-column teletype text and exports as Markdown.
+
+**Export Debrief (.md)** is built in the browser by `web/src/lib/debriefExport.ts`, from the record on the sheet and the console transcript of the same session. The transcript supplies the `en-US ↔ fr-FR` switch table, counted from the last mission reset; a console without it prints the server's language frame count only. Values from the record and transcript are redacted (phone numbers, Twilio account and API key SIDs, auth tokens, LLM keys, JWTs, URL credentials, the console key) and then escaped for Markdown and HTML. Phone numbers are removed whole, where the audit export keeps the last four digits. A run of lone `1`–`4` keys on the keystroke line is loop switching and is kept.
+
+## Keyboard deck
+
+`web/src/lib/shortcuts.ts` is one pure function from a keydown to a console action, and `App.tsx` only performs it. Loop keys and DSKY keys go out as the same `dtmf` frames a phone sends, so the server decides what a digit means. Nothing is routed while typing, with Ctrl, Meta or Alt held, or (except Esc) while the debrief is open, and auto-repeat is swallowed.
 
 ## Wire log and audit export
 
@@ -94,4 +100,4 @@ Phone numbers keep their last four digits. `accountSid` and caller identity fiel
 
 ## Tests
 
-v1.5 has 142 pytest and 118 Vitest tests. The audit export is covered by `tests/test_audit.py` (redaction, both scenarios through the endpoint, key enforcement, `/ws/sim` `SIM-` prefix isolation, version parity) and `web/src/auditExport.test.ts` (download, error messages, the inspector button).
+v1.6 has 142 pytest and 225 Vitest tests. The audit export is covered by `tests/test_audit.py` (redaction, both scenarios through the endpoint, key enforcement, `/ws/sim` `SIM-` prefix isolation, version parity) and `web/src/auditExport.test.ts` (download, error messages, the inspector button). `web/src/shortcuts.test.ts` covers key routing, suppression, the keycard and foley mute, and `web/src/debriefExport.test.ts` covers the Markdown report for both scenarios, redaction, escaping, the file name, the download and the inline status.

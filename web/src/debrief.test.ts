@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DebriefModal } from "./components/DebriefModal";
 import { blankDebrief, copyText, fetchDebrief, teletype, TTY_COLUMNS, ttyWrap, type Debrief } from "./lib/debrief";
+import { routeShortcut } from "./lib/shortcuts";
 import { INITIAL_CRAFT, INITIAL_RCS_CRAFT } from "./lib/types";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -106,7 +107,7 @@ describe("debrief before a loop is open", () => {
 // -------------------------------------------------------------------- modal
 describe("Flight Debrief modal", () => {
   const render = (record: Debrief | null, error = "") =>
-    renderToStaticMarkup(createElement(DebriefModal, { record, error, note: "", onClose() {}, onPrint() {}, onCopy() {} }));
+    renderToStaticMarkup(createElement(DebriefModal, { record, error, note: "", onClose() {}, onPrint() {}, onCopy() {}, onExport() {} }));
 
   it("typesets the record with one-click print and copy", () => {
     const html = render(RECORD);
@@ -120,9 +121,9 @@ describe("Flight Debrief modal", () => {
     expect(html).not.toContain("disabled");
   });
 
-  it("disables print and copy until the record arrives, and reports a failure", () => {
+  it("disables export, print and copy until the record arrives, and reports a failure", () => {
     expect(render(null)).toContain("TELETYPE RECEIVING");
-    expect(render(null).match(/disabled=""/g)).toHaveLength(2);
+    expect(render(null).match(/disabled=""/g)).toHaveLength(3);
     expect(render(null, "CONSOLE KEY REQUIRED")).toContain("CONSOLE KEY REQUIRED");
   });
 
@@ -130,7 +131,10 @@ describe("Flight Debrief modal", () => {
     expect(appSrc).toContain("Flight Debrief");
     expect(appSrc).toContain("onDebrief={openDebrief}");
     expect(appSrc).toContain('className={`btn btn-debrief ${filed ? "ready" : ""}`}');
-    expect(appSrc).toMatch(/if \(debriefRef\.current\) \{[\s\S]{0,200}return;/);
+    const open = { loopOpen: true, loop: 4, cutInArmed: true, keycardOpen: false, debriefOpen: true };
+    for (const key of ["4", "#", "Enter", "c", "m", "?"]) expect(routeShortcut({ key }, open)).toBeNull();
+    expect(routeShortcut({ key: "Escape" }, open)).toEqual({ kind: "close-debrief" });
+    expect(appSrc).toContain("debriefOpen: debriefRef.current");
   });
 });
 

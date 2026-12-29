@@ -10,6 +10,7 @@ interface Props {
   onClose: () => void;
   onPrint: () => void;
   onCopy: () => void;
+  onExport: () => void;
 }
 
 const STAMP: Record<Grade, string> = { "NOMINAL RECOVERY": "nominal", MARGINAL: "marginal", "IN PROGRESS": "open", ABORT: "abort" };
@@ -141,7 +142,7 @@ export function DebriefSheet({ record: d }: { record: Debrief }) {
   );
 }
 
-export function DebriefModal({ record, error, note, onClose, onPrint, onCopy }: Props) {
+export function DebriefModal({ record, error, note, onClose, onPrint, onCopy, onExport }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => closeRef.current?.focus(), []);
   return (
@@ -152,6 +153,16 @@ export function DebriefModal({ record, error, note, onClose, onPrint, onCopy }: 
           <span className="debrief-note mono" role="status">
             {record ? error || note : ""}
           </span>
+          <button
+            type="button"
+            className="btn"
+            data-action="export"
+            disabled={!record?.session_id}
+            onClick={onExport}
+            title={record?.session_id ? "Download this mission's report as Markdown, phone numbers and credentials stripped" : "Open the flight loop to file a report"}
+          >
+            Export Debrief (.md)
+          </button>
           <button type="button" className="btn" data-action="print" disabled={!record} onClick={onPrint}>
             Print A4 Debrief
           </button>

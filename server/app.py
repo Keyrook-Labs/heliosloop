@@ -26,7 +26,7 @@ from .scenarios import craft_from_dict, new_craft, parse_scenario
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:

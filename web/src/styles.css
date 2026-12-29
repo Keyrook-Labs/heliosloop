@@ -92,8 +92,8 @@ input:focus-visible {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 10px;
+  padding: 0 10px;
   background: #1a1f1b;
   border-bottom: 2px solid var(--bezel);
   box-shadow: inset 0 -1px 0 #262d28;
@@ -160,7 +160,7 @@ input:focus-visible {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 3px 12px 4px;
+  padding: 3px 10px 4px;
   background: var(--glass);
   border: 1px solid var(--bezel);
   box-shadow: inset 0 1px 0 #050806;
@@ -182,11 +182,19 @@ input:focus-visible {
 
 .mast-actions {
   display: flex;
-  gap: 6px;
+  gap: 5px;
 }
 
 .mast-actions .btn {
-  padding: 0 9px;
+  padding: 0 7px;
+}
+
+.mast-actions .btn-keycap {
+  width: 26px;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 700;
 }
 
 /* Latching mission keys: the engaged scenario sits down and lights amber. */
@@ -2132,8 +2140,9 @@ input:focus-visible {
 .debrief-actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
   padding: 5px 8px 5px 12px;
   background: var(--steel);
   border: 1px solid var(--bezel);
@@ -2142,6 +2151,7 @@ input:focus-visible {
 }
 
 .debrief-caption {
+  margin-right: auto;
   color: var(--alu);
   font-size: 10px;
   font-weight: 600;
@@ -2149,12 +2159,22 @@ input:focus-visible {
 }
 
 .debrief-note {
-  margin-left: auto;
-  overflow: hidden;
-  white-space: nowrap;
+  order: 1;
+  flex-basis: 100%;
+  margin-top: 5px;
+  padding: 3px 8px;
+  background: var(--glass);
+  border: 1px solid var(--bezel);
   color: var(--phosphor);
   font-size: 10px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+/* Stays mounted while empty so screen readers hear the confirmation arrive. */
+.debrief-note:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .debrief-actions .btn:disabled {
@@ -2401,6 +2421,165 @@ input:focus-visible {
   margin-top: 7px;
   color: var(--ink);
   letter-spacing: 0.12em;
+}
+
+/* ------------------------------------------- Flight Director shift keycard */
+/* Brushed aluminium reference plate with four slotted screws and engraved ink legends. */
+.keycard {
+  position: fixed;
+  top: 50px;
+  right: 8px;
+  z-index: 10;
+  width: 312px;
+  padding: 10px 16px 9px;
+  background:
+    radial-gradient(circle at 8px 8px, #3a403b 0 1px, #d5dcd6 1.5px 2.5px, #59615b 3px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 8px) 8px, #3a403b 0 1px, #d5dcd6 1.5px 2.5px, #59615b 3px 4px, transparent 4.5px),
+    radial-gradient(circle at 8px calc(100% - 8px), #3a403b 0 1px, #d5dcd6 1.5px 2.5px, #59615b 3px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), #3a403b 0 1px, #d5dcd6 1.5px 2.5px, #59615b 3px 4px, transparent 4.5px),
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.14) 0 1px, rgba(0, 0, 0, 0.05) 1px 2px, transparent 2px 3px),
+    linear-gradient(to bottom, #bfc7c0 0%, #a6b0a8 48%, #929c94 100%);
+  border: 1px solid;
+  border-color: #dfe5e0 #3f4641 #3f4641 #dfe5e0;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--bezel), 0 4px 0 1px rgba(0, 0, 0, 0.5);
+  color: var(--ink);
+}
+
+.keycard:focus {
+  outline: none;
+}
+
+.keycard header {
+  position: relative;
+  padding: 0 24px 5px 0;
+  border-bottom: 3px double var(--ink);
+}
+
+.kc-org {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+}
+
+.keycard h2 {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.kc-close {
+  position: absolute;
+  top: 2px;
+  right: -4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: var(--key-face);
+  border: 1px solid var(--bezel);
+  border-radius: 2px;
+  box-shadow: var(--keycap);
+  color: var(--ivory);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.keycard h3 {
+  margin: 7px 0 4px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid #59615b;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.keycard dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.keycard dl.kc-loops {
+  grid-template-columns: 1fr 1fr;
+}
+
+.keycard dl > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.keycard dt {
+  flex: none;
+  min-width: 42px;
+}
+
+.kc-loops dt {
+  min-width: 0;
+}
+
+.keycard dd {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.keycard kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 5px;
+  background: var(--key-face);
+  border: 1px solid;
+  border-color: var(--steel-hi) var(--bezel) var(--bezel) var(--steel-hi);
+  border-radius: 2px;
+  box-shadow: var(--keycap);
+  color: var(--ivory);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+.kc-lamp {
+  padding: 0 5px;
+  background: var(--glass);
+  border: 1px solid var(--bezel);
+  color: var(--phosphor);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  line-height: 14px;
+}
+
+.kc-lamp.muted {
+  background: var(--amber);
+  color: var(--ink);
+}
+
+.keycard footer {
+  margin-top: 8px;
+  padding-top: 5px;
+  border-top: 3px double var(--ink);
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.keycard footer kbd {
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 8px;
+  line-height: 12px;
 }
 
 /* ------------------------------------------------------- A4 print copy */

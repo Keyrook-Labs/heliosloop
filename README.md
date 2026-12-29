@@ -10,6 +10,13 @@
 
 ![Flight Director debrief for a Scenario 02 rescue: recovery grade, initial and final telemetry margins, checklist with V37 N41, chronological audit and ConversationRelay wire counts, with Print A4 and Copy Mission Log](docs/screenshot-debrief.png)
 
+## New in v1.6
+
+- **Keyboard deck.** `1`–`4` switch comm loops, `C` cuts in, `M` mutes the comm foley (key tones and cue sounds included) and `?` opens the Flight Director shift keycard, which also sits behind the `?` key in the masthead. On loop 4 the digits key the DSKY, Enter is PRO, and Esc on a blank register hands the loop back. Shortcuts rest while you type, while Ctrl, Cmd or Alt is held, and while the debrief is open (Esc closes it).
+- **Export Debrief (.md).** The Flight Debrief sheet downloads as a Markdown post-incident report: outcome verdict, initial vs final telemetry margins, procedure step timeline, DSKY command log, `en-US ↔ fr-FR` switches, flight log and wire summary. The file name carries the scenario and session, and the action bar confirms it.
+- **Stripped before download.** The browser removes phone numbers, Twilio account and API key SIDs, auth tokens, LLM keys and the console key, and escapes Markdown and HTML so nothing in the record can add a heading, link or table. Names, and numbers spoken as words, are not detected.
+- **Version 1.6.0** on the server and the web package.
+
 ## New in v1.5
 
 - **Export Wire Log (.json).** A button in the Protocol Inspector downloads one session's audit as `heliosloop.audit/v1` JSON: every recorded ConversationRelay frame (`setup`, `prompt`, `interrupt`, `language en-US ↔ fr-FR`, `dtmf`, `end`) with counts, the `V21 N02` / `V37 N41` DSKY command audit, initial vs final telemetry margins, procedure step times and the flight director verdict. The inspector confirms the file name and frame count in line.
@@ -70,7 +77,7 @@ python3 -m venv .venv
 # open http://127.0.0.1:8000 → Open Flight Loop
 ```
 
-The simulator speaks the same ConversationRelay protocol over `/ws/sim` that Twilio speaks over `/ws/relay`, so everything in the browser also runs on a real call. Type on the loop, use **Hold to Talk** (Web Speech API), press **CUT IN** to barge in, and key the DSKY with the on-screen pad or your keyboard (Enter = PRO, Esc = CLR).
+The simulator speaks the same ConversationRelay protocol over `/ws/sim` that Twilio speaks over `/ws/relay`, so everything in the browser also runs on a real call. Type on the loop, use **Hold to Talk** (Web Speech API), press **CUT IN** to barge in, and key the DSKY with the on-screen pad or your keyboard (Enter = PRO, Esc = CLR). Press `?` for the rest of the keyboard deck.
 
 **Judge walkthrough:** open `http://127.0.0.1:8000/?demo=1`, or click **Demo rescue ▶** on the handset link line (also in the Protocol Inspector header). It flies the whole rescue over the live `/ws/sim` WebSocket: open the loop, **CUT IN** on EECOM mid-sentence (the unspoken tail is rolled back), `2102#` (Cryo-2 isolated), `2508#` (Bus B shed), CAPCOM switches `en-US → fr-FR` and Claire rigs the LiOH bypass and gives a GO, FIDO's gimbal check, `3742#` (TEI burn), then **CREW SAFE · SPLASHDOWN NOMINAL**. It takes about a minute. Click the button again to stop it.
 
@@ -117,7 +124,7 @@ Gameplay never depends on the LLM. Intents and spacecraft state are decided by d
 
 ```bash
 .venv/bin/pytest -q                                   # 142 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 118 Vitest tests
+cd web && npm run typecheck && npm test && npm run build   # 225 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py      # all four 1280×800 screenshots (headless Chrome, --mute-audio --hide-scrollbars; a few minutes)
 ```
 
@@ -126,6 +133,8 @@ Backend tests cover TwiML attributes and escaping, HMAC-SHA1 (matched against th
 v1.3 adds coverage for Scenario 02 (roll and propellant physics, both redlines, every `V37 N41` interlock, the voice intents including negations and questions, the cut-in rule, recovery over real WebSockets with the live ticker), scenario selection through TwiML, sessions, reset and reconnect, and the debrief (grading, margins, the chronological audit, wire counts, key gating, teletype layout, A4 print rules, clipboard fallback). The screenshot script fails on any console error, HTTP error or clipped element.
 
 v1.5 adds coverage for the audit export: phone, SID and key redaction (including a number split across streamed tokens and cut by a barge-in), mission text that must not be mistaken for a number, both scenarios end to end through the endpoint, reset scoping, 401/403 key enforcement, the download header, server/web version parity, and the client's download, error messages and inspector button.
+
+v1.6 adds coverage for the keyboard deck (routing, suppression while typing and in the debrief, the keycard, foley mute) and the Markdown debrief export: both scenarios, phone and token redaction, Markdown escaping, the file name, the download and the inline status.
 
 ## Layout
 

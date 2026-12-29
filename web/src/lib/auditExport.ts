@@ -57,8 +57,9 @@ export function saveFile(
   body: string,
   doc: Document = document,
   urls: Pick<typeof URL, "createObjectURL" | "revokeObjectURL"> = URL,
+  type = "application/json",
 ): void {
-  const href = urls.createObjectURL(new Blob([body], { type: "application/json" }));
+  const href = urls.createObjectURL(new Blob([body], { type }));
   const link = doc.createElement("a");
   link.href = href;
   link.download = filename;

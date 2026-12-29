@@ -27,11 +27,13 @@ type QueueItem = { kind: "speech"; text: string } | { kind: "cue"; src: string }
 
 export type CuePlayer = (src: string) => Promise<void>;
 
-export const defaultCuePlayer: CuePlayer = (src) =>
+/** A muted cue still plays out, so the loop keeps the same pacing. */
+export const defaultCuePlayer = (src: string, muted = false): Promise<void> =>
   new Promise((resolve) => {
     if (typeof Audio === "undefined") return resolve();
     const a = new Audio(src);
     a.volume = 0.55;
+    a.muted = muted;
     const done = () => resolve();
     a.addEventListener("ended", done, { once: true });
     a.addEventListener("error", done, { once: true });

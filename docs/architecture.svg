@@ -97,7 +97,7 @@
     <text x="980" y="368" fill="#545B55">Procedure ledger</text>
     <text x="980" y="392" fill="#545B55">Protocol inspector</text>
     <text x="980" y="416" fill="#545B55">Flight Debrief</text>
-    <text x="980" y="434" fill="#545B55">(print A4 / copy)</text>
+    <text x="980" y="434" fill="#545B55">(A4 / copy / .md)</text>
 
     <!-- arrows -->
     <g stroke="#A6B0A8" stroke-width="1.5" fill="none">
