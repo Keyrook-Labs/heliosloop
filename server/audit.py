@@ -2,7 +2,8 @@
 
 Redaction happens here, before anything leaves the server. Phone numbers keep
 their last four digits; ``accountSid``, Twilio SIDs and tokens, LLM keys and the
-server's own configured secrets are masked. ``build_audit`` is pure: it takes
+server's own configured secrets are masked. Invisible characters cannot split
+any of them past the patterns. ``build_audit`` is pure: it takes
 the records behind the flight director debrief plus the recorded
 ConversationRelay frames.
 """
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
@@ -57,6 +59,12 @@ _PHONE = re.compile(
     r")(?!\w)"
 )
 
+# Planted inside a number or a key, a character that renders as nothing splits it past every pattern.
+# These are the invisible ones outside Unicode's format (Cf) and control (Cc) categories.
+_IGNORABLE = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]"
+)
+
 Secrets = tuple[tuple[str, str], ...]  # (configured value, replacement)
 Span = tuple[int, int, str]  # (start, end, replacement)
 
@@ -88,10 +96,27 @@ def configured_secrets(settings: Settings) -> Secrets:
     return tuple(pairs)
 
 
-def find_spans(text: str, configured: Secrets = ()) -> list[Span]:
+def _as_displayed(text: str) -> tuple[str, list[int]]:
+    """``text`` as a reader sees it, and the index in ``text`` that each of its characters came from.
+
+    Invisible characters are dropped, compatibility forms (full width and the like) are folded
+    and every dash reads as ``-``.
+    """
+    view: list[str] = []
+    origin: list[int] = []
+    for i, char in enumerate(text):
+        if _IGNORABLE.match(char) or (unicodedata.category(char) in ("Cf", "Cc") and char not in "\t\n\r"):
+            continue
+        for c in unicodedata.normalize("NFKC", char):
+            view.append("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c)
+            origin.append(i)
+    return "".join(view), origin
+
+
+def _matches(text: str, configured: Secrets) -> list[Span]:
     spans: list[Span] = []
     for value, mask in configured:
-        at = text.find(value)
+        at = text.find(value) if value else -1
         while at >= 0:
             spans.append((at, at + len(value), mask))
             at = text.find(value, at + len(value))
@@ -99,6 +124,20 @@ def find_spans(text: str, configured: Secrets = ()) -> list[Span]:
         group = "s" if "s" in pattern.groupindex else 0
         spans += [(*m.span(group), mask) for m in pattern.finditer(text)]
     spans += [(*m.span(), _mask_phone(m.group())) for m in _PHONE.finditer(text)]
+    return spans
+
+
+def find_spans(text: str, configured: Secrets = ()) -> list[Span]:
+    """Merged spans of ``text`` to mask, found by reading it both as displayed and as written.
+
+    Offsets are into ``text`` itself, so only the masked parts of it change.
+    """
+    spans: list[Span] = []
+    view, origin = _as_displayed(text)
+    if view != text:
+        values = tuple((_as_displayed(value)[0], mask) for value, mask in configured)
+        spans = [(origin[s], origin[e - 1] + 1, mask) for s, e, mask in _matches(view, values)]
+    spans += _matches(text, configured)
     merged: list[Span] = []
     for start, end, mask in sorted(spans, key=lambda s: (s[0], -s[1])):
         if merged and start < merged[-1][1]:
@@ -178,10 +217,16 @@ def _language_switches(rows: list[dict[str, Any]]) -> dict[int, tuple[str, str]]
 
 def _redact_heard(heard: str, spoken: list[tuple[str, list[Span]]], configured: Secrets) -> str:
     """Mask a barge-in's heard text with the spans of the whole reply: it can stop mid-number."""
+    view, origin = _as_displayed(heard)  # Twilio need not echo the invisible characters we sent
     for full, spans in reversed(spoken):
-        at = full.find(heard) if heard else -1
+        full_view, full_origin = _as_displayed(full)
+        at = full_view.find(view) if view else -1
         if at >= 0:
-            inside = [(max(s - at, 0), min(e - at, len(heard)), m) for s, e, m in spans if s < at + len(heard) and e > at]
+            inside: list[Span] = []
+            for start, stop, mask in spans:
+                hit = [origin[k] for k, i in enumerate(full_origin[at : at + len(view)]) if start <= i < stop]
+                if hit:
+                    inside.append((hit[0], hit[-1] + 1, mask))
             return apply_spans([heard], inside)[0]
     return redact_text(heard, configured)
 

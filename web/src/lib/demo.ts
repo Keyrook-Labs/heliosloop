@@ -14,7 +14,9 @@ export type DemoStep =
   /** Wait until the line containing `match` is being spoken and `chars` of it have been heard. */
   | { kind: "hear"; match: string; chars: number; caption: string }
   /** Wait for the mission to close (Scenario 02 damps out on the server clock). */
-  | { kind: "settle"; caption: string };
+  | { kind: "settle"; caption: string }
+  /** Wait for the ConversationRelay `end` frame that hangs up a closed mission. */
+  | { kind: "endframe" };
 
 export const DEMO_RESCUE: DemoStep[] = [
   { kind: "open", caption: "OPEN FLIGHT LOOP" },
@@ -42,6 +44,7 @@ export const DEMO_RESCUE: DemoStep[] = [
   { kind: "idle" },
   { kind: "keys", seq: "3742#", caption: "V37 N42 · TEI BURN" },
   { kind: "idle", quietMs: 1200 },
+  { kind: "endframe" },
 ];
 
 export const DEMO_RCS: DemoStep[] = [
@@ -61,6 +64,7 @@ export const DEMO_RCS: DemoStep[] = [
   { kind: "keys", seq: "3741#", caption: "V37 N41 · AUX BANK TRANSFER" },
   { kind: "settle", caption: "DAMPING ROLL BELOW 0.5°/S" },
   { kind: "idle", quietMs: 1200 },
+  { kind: "endframe" },
 ];
 
 export function demoSteps(scenario: number): DemoStep[] {
@@ -78,6 +82,7 @@ export interface DemoDriver {
   caption(text: string, index: number, total: number): void;
   hear?(match: string, chars: number): Promise<void>;
   settle?(): Promise<void>;
+  endFrame?(): Promise<void>;
 }
 
 /** Runs the steps in order. Returns false if `cancelled()` stopped it early. */
@@ -115,6 +120,9 @@ export async function runDemo(steps: DemoStep[], d: DemoDriver, cancelled: () =>
         break;
       case "settle":
         await d.settle?.();
+        break;
+      case "endframe":
+        await d.endFrame?.();
         break;
     }
   }

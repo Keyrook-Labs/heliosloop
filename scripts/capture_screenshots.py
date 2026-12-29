@@ -2,11 +2,13 @@
 
 Four shots: the Scenario 01 crisis (barge-in plus procedure cross-link), the
 Scenario 02 crisis (argument cut off, Manifold C closed, GNC reading back
-V37 N41), the ``?demo=1`` rescue end state, and the Flight Director debrief
-filed after the ``?demo=2`` Scenario 02 rescue. The run fails on any console
-error, failed request, HTTP status >= 400, clipped layout or an unexpected
-mission outcome. The Scenario 02 crisis holds its order until the roll has
-built to 7.2 deg/s, so the run takes a few minutes.
+V37 N41), the ``?demo=1`` rescue end state with its completion cue, and the
+Flight Director debrief filed after the ``?demo=2`` Scenario 02 rescue. The run
+fails on any console error, failed request, HTTP status >= 400, clipped layout,
+an unexpected mission outcome or a walkthrough that does not show the END FRAME
+notice and then the completion cue. The Scenario 02 crisis holds its order until
+the roll has built to 7.2 deg/s, so the run takes a few minutes. Chrome is closed
+over CDP (``Browser.close``).
 
     .venv/bin/python scripts/capture_screenshots.py [out_dir]
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import shutil
@@ -183,7 +186,11 @@ async def fly_demo(cdp: CDP, base: str, which: int, expected: str) -> None:
             raise RuntimeError(f"?demo={which} did not finish")
         truncated.update(await cdp.js(TRUNCATED_JS))  # captions change as the demo flies
         await asyncio.sleep(0.25)
+    # The end frame notice takes the caption bar first, then the completion cue has it to itself.
+    for banner in ("LOOP CLOSED · END FRAME RECEIVED", "DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR"):
+        await cdp.wait_for(f"document.querySelector('.handset .panel-label-right').textContent === {json.dumps(banner)}", timeout=10)
     await asyncio.sleep(1.0)
+    truncated.update(await cdp.js(TRUNCATED_JS))
     if truncated:
         raise RuntimeError(f"?demo={which} truncated text: {sorted(truncated)}")
     outcome = await cdp.js("window.heliosLoop.state().view && window.heliosLoop.state().view.craft.outcome")
@@ -274,6 +281,13 @@ async def drive(base: str, cdp_port: int, out: Path) -> None:
         print("console errors: 0 · HTTP errors: 0")
 
 
+async def close_browser(cdp_port: int) -> None:
+    version = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/version", timeout=5).read())
+    async with websockets.connect(version["webSocketDebuggerUrl"]) as ws:
+        await ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
+        await ws.recv()
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs"
     out.mkdir(parents=True, exist_ok=True)
@@ -321,7 +335,12 @@ def main() -> int:
         wait_http(f"http://127.0.0.1:{cdp_port}/json/version")
         asyncio.run(drive(base, cdp_port, out))
     finally:
-        for p in (chrome, server):
+        if chrome and chrome.poll() is None:
+            with contextlib.suppress(Exception):
+                asyncio.run(close_browser(cdp_port))
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                chrome.wait(timeout=15)
+        for p in (chrome, server):  # only what is still running, each by its own PID
             if p and p.poll() is None:
                 p.terminate()
                 try:

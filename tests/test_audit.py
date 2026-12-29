@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -76,6 +77,8 @@ def test_phone_numbers_keep_only_their_last_four_digits(raw, masked):
         "Quindar 2525/2475 Hz, en-US-Neural2-F",
         "2026-12-29T05:40:00+00:00",
         "desk-lamp risk-free task-force ACKNOWLEDGED SKIP",
+        "O2 40.1% · rate −6.60/min — roll 7.18°/s, MOCR 1971–1972",
+        "Êtes-vous prêts pour l'allumage TEI\u00a0? 👩\u200d🚀",
     ],
 )
 def test_mission_text_is_not_mistaken_for_numbers_or_keys(text):
@@ -161,6 +164,98 @@ def test_a_number_split_across_streamed_tokens_and_a_barge_in_is_still_masked():
     assert frames_of(doc, "interrupt")[0]["utteranceUntilInterrupt"] == "Call me on •••• 0142"
     assert doc["wire"]["summary"]["frames"] == len(recorded)
     assert not re.search(r"415|555", json.dumps(doc["wire"]))
+
+
+# ------------------------------------------------- invisible-character splits
+ZWSP, SHY, BOM, ZWNJ, ZWJ, WORD_JOINER = "\u200b", "\u00ad", "\ufeff", "\u200c", "\u200d", "\u2060"
+INVISIBLE = [ZWSP, SHY, BOM, ZWNJ, ZWJ, WORD_JOINER, *"\u034f\u061c\u115f\u180e\u200e\u200f\u202a\u202e\u2066\u2069\u3164\ufe0f\uffa0",
+             "\U000e0020", "\U000e0100", "\x00", "\x1b", "\x7f"]
+
+
+def split(value: str, at: int, char: str) -> str:
+    return value[:at] + char + value[at:]
+
+
+@pytest.mark.parametrize("char", INVISIBLE, ids=lambda c: f"U+{ord(c):04X}")
+def test_an_invisible_character_at_any_position_cannot_split_a_secret_past_redaction(char):
+    secrets = (
+        (CALLER, "•••• 0142"),
+        (ACCOUNT_SID, "AC••••"),
+        (API_KEY_SID, "SK••••"),
+        (LLM_KEY, "sk-••••"),
+        ("0123456789abcdef" * 2, "••••"),
+    )
+    for secret, mask in secrets:
+        for at in range(1, len(secret)):
+            assert redact_text(split(secret, at, char)) == mask, (secret[:2], at)
+
+
+@pytest.mark.parametrize(
+    "raw, masked",
+    [
+        (f"call +1{ZWSP}(415){ZWSP}555{SHY}0142 now", "call •••• 0142 now"),
+        (f"Authorization: Bear{ZWSP}er abc.def{BOM}-123456", f"Authorization: Bear{ZWSP}er ••••"),
+        (f"wss://host/ws?ke{ZWSP}y=hunter22&x=1", f"wss://host/ws?ke{ZWSP}y=••••&x=1"),
+        (split("eyJhbGciOiJIUzI1NiJ9.eyJqdGkiOiJ4In0.c2lnbmF0dXJl", 2, WORD_JOINER), "••••"),
+        (f"id{ZWSP}4155550142", f"id{ZWSP}•••• 0142"),  # the character must not glue the number to a word
+        ("415\u2011555\u20110142", "•••• 0142"),  # non-breaking hyphens
+        ("415\u2013555\u20130142", "•••• 0142"),  # en dashes
+        ("\uff14\uff11\uff15 \uff15\uff15\uff15 \uff10\uff11\uff14\uff12", "•••• 0142"),  # full-width digits
+    ],
+)
+def test_split_and_lookalike_secrets_are_masked_in_running_text(raw, masked):
+    assert redact_text(raw) == masked
+
+
+def test_redaction_changes_only_what_it_masks():
+    astronaut = "👩\u200d🚀"  # emoji held together by a zero-width joiner
+    said = f"{astronaut} Claire{SHY}: {split(CALLER, 4, ZWSP)} — prêts{ZWSP}?"
+    assert redact_text(said) == f"{astronaut} Claire{SHY}: •••• 0142 — prêts{ZWSP}?"
+
+
+def test_a_split_configured_secret_is_masked_by_value(settings):
+    settings.console_api_key = KEY
+    said = f"key {split(KEY, 6, ZWSP)}."
+    assert redact_text(said, configured_secrets(settings)) == "key ••••."
+
+
+def test_split_secrets_are_masked_across_streamed_tokens_and_a_barge_in():
+    def row(n: int, direction: str, **frame) -> dict:
+        return {"id": n, "ts": float(n), "met": "104:12:08", "dir": direction, "frame": frame}
+
+    recorded = [
+        row(1, "out", type="text", token=f"Reach me at 415 {ZWSP}", last=False),
+        row(2, "out", type="text", token=f"555 01{SHY}42.", last=False),
+        row(3, "out", type="text", token="", last=True),
+        # Twilio echoes what was spoken, without the invisible characters, cut mid-number.
+        row(4, "in", type="interrupt", utteranceUntilInterrupt="Reach me at 415 555", durationUntilInterruptMs=900),
+        row(5, "out", type="text", token=f"Account A{BOM}", last=False),
+        row(6, "out", type="text", token=ACCOUNT_SID[1:], last=True),
+    ]
+    doc = build_audit(
+        session_id="SIM-x", transport="sim", caller_id="browser:x", live=False,
+        craft=Spacecraft(), events=[], wire={}, recorded=recorded,
+    )
+    assert [f["token"] for f in frames_of(doc, "text")] == ["Reach me at •••• 0142", ".", "", "Account AC••••", ""]
+    assert frames_of(doc, "interrupt")[0]["utteranceUntilInterrupt"] == "Reach me at •••• 0142"
+    assert not re.search(r"415|555|9f9f", json.dumps(doc["wire"]))
+
+
+async def test_split_secrets_reach_neither_the_export_nor_the_stored_frames(ctx, settings):
+    s, _ = await open_session(ctx, sid="CA-split")
+    await say(s, f"FIDO, my callback number is {split('415-555-0142', 5, ZWSP)}.")
+    await s.handle({"type": "error", "description": f"account {split(ACCOUNT_SID, 12, SHY)} rejected"})
+    s.stop()
+
+    r = export(settings, "CA-split")
+    assert r.status_code == 200
+    visible = "".join(c for c in r.text if unicodedata.category(c) != "Cf")
+    assert "555-0142" not in visible and "9f9f9f9f" not in visible
+    doc = r.json()
+    assert frames_of(doc, "prompt")[0]["voicePrompt"] == "FIDO, my callback number is •••• 0142."
+    assert frames_of(doc, "error")[0]["description"] == "account AC•••• rejected"
+    stored = [row["frame"] for row in ctx.store.wire_log("CA-split") if row["frame"]["type"] == "error"]
+    assert [f["description"] for f in stored] == ["account AC•••• rejected"]  # redacted before SQLite
 
 
 # ------------------------------------------------------------- scenario exports
@@ -356,6 +451,6 @@ def test_server_and_web_versions_match(settings):
     web = Path(__file__).resolve().parent.parent / "web"
     package = json.loads((web / "package.json").read_text())
     lock = json.loads((web / "package-lock.json").read_text())
-    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "1.6.0"
+    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "1.7.0"
     with TestClient(create_app(settings)) as client:
-        assert client.get("/api/health").json()["version"] == "1.6.0"
+        assert client.get("/api/health").json()["version"] == "1.7.0"

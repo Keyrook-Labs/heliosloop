@@ -60,6 +60,12 @@ Scenario 02 puts GNC on loop 1. Its opening is three lines from two officers (GN
 
 `web/src/lib/shortcuts.ts` is one pure function from a keydown to a console action, and `App.tsx` only performs it. Loop keys and DSKY keys go out as the same `dtmf` frames a phone sends, so the server decides what a digit means. Nothing is routed while typing, with Ctrl, Meta or Alt held, or (except Esc) while the debrief is open, and auto-repeat is swallowed.
 
+## Handset caption bar
+
+`web/src/lib/banner.ts` decides the one line on the bar: an operator notice, then the hot mic, the walkthrough caption and the standby legend. Notices stay 3.8 s and `DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR` stays 6 s. A banner is clocked only while it shows, so a covered completion cue gets its full 6 s again.
+
+The `?demo=` walkthroughs end with an `endframe` step that waits (up to 20 s) for the server's `end` frame, so `LOOP CLOSED · END FRAME RECEIVED` shows first and the completion cue follows it.
+
 ## Wire log and audit export
 
 `relay.py` writes each frame it counts to the `wire` table. `GET /api/sessions/{id}/audit` returns `heliosloop.audit/v1` as an attachment named `heliosloop-audit-scenario0N-<session>.json`, for a live or a stored session.
@@ -77,6 +83,8 @@ Redaction happens in `server/audit.py`, in two places:
 
 - **Before writing:** frames that carry no speech (`setup`, `config`, `error` and so on) are redacted before they reach SQLite, so the wire table adds no copy of `accountSid` or the callee number.
 - **On export:** the whole document is redacted again. A streamed reply is matched as one string, so a number split across `text` tokens, or cut off by a barge-in, is still masked. Speech frames are stored as sent, like the transcript.
+
+Every string is matched twice: as written, and as it displays, with invisible characters (Unicode format, control and other default-ignorable code points, such as `U+200B`, `U+00AD` and `U+FEFF`) removed, compatibility forms folded (NFKC) and every dash read as `-`. Spans found in the second reading are mapped back onto the original string, so a split number or key is masked whole and the rest of the text is unchanged. A barge-in's heard text is located in the reply the same way, in case Twilio drops the invisible characters.
 
 Phone numbers keep their last four digits. `accountSid` and caller identity fields are masked by key name; Twilio SIDs, auth tokens, JWTs, LLM keys and URL credentials by shape; configured secrets (six characters or longer) by value. Redaction of speech is pattern-based: a number spoken as words, or a name, is not detected, so treat an export as call content.
 
@@ -100,4 +108,4 @@ Phone numbers keep their last four digits. `accountSid` and caller identity fiel
 
 ## Tests
 
-v1.6 has 142 pytest and 225 Vitest tests. The audit export is covered by `tests/test_audit.py` (redaction, both scenarios through the endpoint, key enforcement, `/ws/sim` `SIM-` prefix isolation, version parity) and `web/src/auditExport.test.ts` (download, error messages, the inspector button). `web/src/shortcuts.test.ts` covers key routing, suppression, the keycard and foley mute, and `web/src/debriefExport.test.ts` covers the Markdown report for both scenarios, redaction, escaping, the file name, the download and the inline status.
+v1.7 has 180 pytest and 234 Vitest tests. The audit export is covered by `tests/test_audit.py` (redaction including invisible-character splits, both scenarios through the endpoint, key enforcement, `/ws/sim` `SIM-` prefix isolation, version parity) and `web/src/auditExport.test.ts` (download, error messages, the inspector button). `web/src/banner.test.ts` covers caption bar priority and timing and the walkthrough's wait for the `end` frame. `web/src/shortcuts.test.ts` covers key routing, suppression, the keycard and foley mute, and `web/src/debriefExport.test.ts` covers the Markdown report for both scenarios, redaction, escaping, the file name, the download and the inline status.

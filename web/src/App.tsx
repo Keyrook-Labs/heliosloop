@@ -9,6 +9,7 @@ import { ProcedureLedger } from "./components/ProcedureLedger";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { TelemetryCRT } from "./components/TelemetryCRT";
 import { exportWireLog, type AuditStatus } from "./lib/auditExport";
+import { banner, clockBanner, DEMO_COMPLETE_CUE, END_FRAME_NOTICE } from "./lib/banner";
 import { crossLink, linkReadout, transcriptMarks, type Focus } from "./lib/crosslink";
 import { blankDebrief, copyText, fetchDebrief, teletype, type Debrief } from "./lib/debrief";
 import { exportDebrief } from "./lib/debriefExport";
@@ -89,13 +90,19 @@ export default function App() {
   const debriefRef = useRef(false);
   const speechRef = useRef<SpeechState | null>(null);
   const pressTimer = useRef<number>(0);
-  const demoRunning = demo !== "" && !demo.startsWith("DEMO COMPLETE");
+  const demoRunning = demo !== "" && demo !== DEMO_COMPLETE_CUE;
+  const shown = banner({ notice, listening, demo, foleyMuted });
+  const caption = shown.text;
+  // Amber for the walkthrough, its end frame and the muted-foley legend; other notices stay dim.
+  const lit = notice ? notice === END_FRAME_NOTICE : demo !== "" || shown.kind === "standby";
 
   const voice = useMemo(() => new OsVoice(), []);
   const scope = useMemo(() => new ScopeDriver(), []);
   const foley = useMemo(() => new Foley(), []);
   const demoRef = useRef<{ cancelled: boolean } | null>(null);
   const relayRef = useRef<SimRelay | null>(null);
+  /** The relay that last received an `end` frame. */
+  const endedRef = useRef<SimRelay | null>(null);
   const feedRef = useRef<ConsoleFeed | null>(null);
   const callRef = useRef<VoiceCall | null>(null);
   const followRef = useRef<string>("");
@@ -133,11 +140,7 @@ export default function App() {
     };
   }, [foley]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(""), 3800);
-    return () => clearTimeout(t);
-  }, [notice]);
+  useEffect(() => clockBanner(shown, (kind) => (kind === "notice" ? setNotice("") : setDemo(""))), [shown.kind, shown.text]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onConsole = useCallback(
     (msg: Record<string, unknown>) => {
@@ -174,6 +177,7 @@ export default function App() {
     recogRef.current?.stop();
     setSpeech(null);
     setQueued([]);
+    setDemo((d) => (d === DEMO_COMPLETE_CUE ? "" : d)); // the cue belongs to the loop being closed
   }, []);
 
   const openFlightLoop = useCallback((s: ScenarioId = scenarioRef.current) => {
@@ -194,7 +198,10 @@ export default function App() {
         onReveal: (chunk) => scope.pushText(chunk, "agent", performance.now()),
         onCue: () => scope.pushTone("cue", performance.now(), 600),
         onStatus: (s) => setLink(s),
-        onEnd: () => setNotice("LOOP CLOSED · END FRAME RECEIVED"),
+        onEnd: () => {
+          endedRef.current = relay;
+          setNotice(END_FRAME_NOTICE);
+        },
         onQueue: setQueued,
       },
       voice,
@@ -334,6 +341,7 @@ export default function App() {
     const id = csRef.current.view?.session.id;
     relayRef.current?.silence();
     setFocus(null);
+    setDemo((d) => (d === DEMO_COMPLETE_CUE ? "" : d));
     if (!id) {
       dispatch({ type: "reset_local" });
       return;
@@ -529,6 +537,8 @@ export default function App() {
         open: () => openFlightLoop(which),
         hear: (match, chars) => until(() => Boolean(speechRef.current?.text.includes(match) && speechRef.current.revealed.length >= chars), 40000),
         settle: () => until(() => (csRef.current.view?.craft.outcome ?? "active") !== "active", 60000),
+        // The server hangs up after its closing lines; an open mission has no `end` to wait for.
+        endFrame: () => until(() => endedRef.current === relayRef.current || (csRef.current.view?.craft.outcome ?? "active") === "active", 20000),
         setPace: (cps) => {
           if (relayRef.current) relayRef.current.cps = cps;
         },
@@ -549,8 +559,7 @@ export default function App() {
     );
     if (demoRef.current === token) {
       demoRef.current = null;
-      setDemo(ok ? "DEMO COMPLETE · " + (csRef.current.view?.craft.outcome_label ?? "") : "");
-      if (ok) window.setTimeout(() => setDemo((d) => (d.startsWith("DEMO COMPLETE") ? "" : d)), 6000);
+      setDemo(ok ? DEMO_COMPLETE_CUE : "");
     }
   }, [openFlightLoop, cutIn, sayOnLoop, pressKey, stopDemo]);
 
@@ -619,9 +628,6 @@ export default function App() {
     }
   }
 
-  // A muted console says so whenever the caption bar has nothing more urgent to report.
-  const standby = foleyMuted ? "COMM FOLEY MUTED · M" : "";
-  const caption = notice || (listening ? "MIC HOT · RELEASE TO SEND" : demo) || standby;
   const cues = loopCues(loop, craft);
   const loopInfo = mission.loops.find((l) => l.n === loop)!;
   const filed = view !== null && craft.outcome !== "active";
@@ -693,7 +699,7 @@ export default function App() {
             {/* A long caption takes the whole bar rather than ending in an ellipsis. */}
             <header className={`panel-label ${caption.length > CAPTION_FITS ? "caption-only" : ""}`}>
               <span>HANDSET TRANSPORT</span>
-              <span className={`panel-label-right mono ${(demo || caption === standby) && !notice ? "demo-caption" : ""}`}>{caption}</span>
+              <span className={`panel-label-right mono ${lit ? "demo-caption" : ""}`}>{caption}</span>
             </header>
             <div className="transport">
               <button type="button" className={`tbtn ${mode === "sim" ? "lit-green" : ""}`} onClick={() => openFlightLoop()}>

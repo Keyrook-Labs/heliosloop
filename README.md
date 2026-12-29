@@ -4,11 +4,18 @@
 
 ![Crisis: EECOM cut off mid-callout, O2 venting, step 01 cross-linked to its CRT tile, EECOM's readback and the DSKY](docs/screenshot-crisis.png)
 
-![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL](docs/screenshot-console.png)
+![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL, and the handset caption bar reading DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR](docs/screenshot-console.png)
 
 ![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held near 7.2°/s on the FDAI, GNC reading back V37 N41 and the DSKY prompting for it](docs/screenshot-scenario2.png)
 
-![Flight Director debrief for a Scenario 02 rescue: recovery grade, initial and final telemetry margins, checklist with V37 N41, chronological audit and ConversationRelay wire counts, with Print A4 and Copy Mission Log](docs/screenshot-debrief.png)
+![Flight Director debrief for a Scenario 02 rescue: recovery grade, initial and final telemetry margins, checklist with V37 N41, chronological audit and ConversationRelay wire counts, with Export Debrief (.md), Print A4 and Copy Mission Log](docs/screenshot-debrief.png)
+
+## New in v1.7
+
+- **A clean demo finish.** `?demo=1` and `?demo=2` wait for the ConversationRelay `end` frame. The handset caption bar then shows `LOOP CLOSED · END FRAME RECEIVED` followed by `DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR`, both in amber and each for its full time.
+- **Redaction that invisible characters can't split.** The server also reads each string the way it displays before matching, so a zero-width space, soft hyphen, BOM or word joiner inside a phone number or key no longer lets it through the wire log export. Full-width digits and Unicode dashes are matched too. Only the masked parts change.
+- **Fresh screenshots** with the `?` keycap and **Export Debrief (.md)**, and a demo script that walks through the keyboard deck and both exports.
+- **Version 1.7.0** on the server and the web package.
 
 ## New in v1.6
 
@@ -79,7 +86,7 @@ python3 -m venv .venv
 
 The simulator speaks the same ConversationRelay protocol over `/ws/sim` that Twilio speaks over `/ws/relay`, so everything in the browser also runs on a real call. Type on the loop, use **Hold to Talk** (Web Speech API), press **CUT IN** to barge in, and key the DSKY with the on-screen pad or your keyboard (Enter = PRO, Esc = CLR). Press `?` for the rest of the keyboard deck.
 
-**Judge walkthrough:** open `http://127.0.0.1:8000/?demo=1`, or click **Demo rescue ▶** on the handset link line (also in the Protocol Inspector header). It flies the whole rescue over the live `/ws/sim` WebSocket: open the loop, **CUT IN** on EECOM mid-sentence (the unspoken tail is rolled back), `2102#` (Cryo-2 isolated), `2508#` (Bus B shed), CAPCOM switches `en-US → fr-FR` and Claire rigs the LiOH bypass and gives a GO, FIDO's gimbal check, `3742#` (TEI burn), then **CREW SAFE · SPLASHDOWN NOMINAL**. It takes about a minute. Click the button again to stop it.
+**Judge walkthrough:** open `http://127.0.0.1:8000/?demo=1`, or click **Demo rescue ▶** on the handset link line (also in the Protocol Inspector header). It flies the whole rescue over the live `/ws/sim` WebSocket: open the loop, **CUT IN** on EECOM mid-sentence (the unspoken tail is rolled back), `2102#` (Cryo-2 isolated), `2508#` (Bus B shed), CAPCOM switches `en-US → fr-FR` and Claire rigs the LiOH bypass and gives a GO, FIDO's gimbal check, `3742#` (TEI burn), then **CREW SAFE · SPLASHDOWN NOMINAL**. It takes about a minute and finishes with `LOOP CLOSED · END FRAME RECEIVED`, then `DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR`, on the handset caption bar. Click the button again to stop it.
 
 `http://127.0.0.1:8000/?demo=2` flies Scenario 02 the same way: **CUT IN** on FIDO mid-contradiction, order Manifold C isolated through CAPCOM, hear FIDO withdraw the vent call and GNC read back the code, key `3741#`, and watch the roll damp out. The button flies whichever scenario is selected.
 
@@ -123,8 +130,8 @@ Gameplay never depends on the LLM. Intents and spacecraft state are decided by d
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                   # 142 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 225 Vitest tests
+.venv/bin/pytest -q                                   # 180 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 234 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py      # all four 1280×800 screenshots (headless Chrome, --mute-audio --hide-scrollbars; a few minutes)
 ```
 
@@ -135,6 +142,8 @@ v1.3 adds coverage for Scenario 02 (roll and propellant physics, both redlines, 
 v1.5 adds coverage for the audit export: phone, SID and key redaction (including a number split across streamed tokens and cut by a barge-in), mission text that must not be mistaken for a number, both scenarios end to end through the endpoint, reset scoping, 401/403 key enforcement, the download header, server/web version parity, and the client's download, error messages and inspector button.
 
 v1.6 adds coverage for the keyboard deck (routing, suppression while typing and in the debrief, the keycard, foley mute) and the Markdown debrief export: both scenarios, phone and token redaction, Markdown escaping, the file name, the download and the inline status.
+
+v1.7 adds coverage for invisible-character splits (every split position of a phone number, SIDs, an LLM key and a token; streamed tokens cut by a barge-in; the frames stored in SQLite) and for the caption bar: priority, how long each banner stays, and the walkthrough's wait for the `end` frame.
 
 ## Layout
 

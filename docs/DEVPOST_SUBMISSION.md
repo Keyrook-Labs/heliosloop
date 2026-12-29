@@ -11,6 +11,13 @@
 
 ![Flight Director debrief](screenshot-debrief.png)
 
+## New in v1.7
+
+- **A clean demo finish:** `?demo=1` and `?demo=2` show `LOOP CLOSED · END FRAME RECEIVED` when ConversationRelay's `end` frame arrives, then `DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR`, each for its full time.
+- **Harder redaction:** zero-width spaces, soft hyphens, BOMs and other invisible characters can no longer split a phone number or a Twilio or LLM key past the server's wire log redaction.
+- **Fresh screenshots** with the `?` keycap and **Export Debrief (.md)**, and a demo script that walks through the keyboard deck and both exports.
+- **Version 1.7.0** on server and web.
+
 ## New in v1.6
 
 - **Flight Director keyboard deck:** `1`–`4` switch comm loops, `C` barges in, `M` mutes the comm foley and `?` opens a shift keycard engraved like a 1971 console plate. On loop 4 the same digits key the DSKY.
@@ -67,7 +74,7 @@ The console ties the voice loop to the hardware. Click a procedure step or a TEI
 
 ## What we're proud of
 
-- 142 pytest + 225 Vitest tests, including full rescues of both scenarios over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
+- 180 pytest + 234 Vitest tests, including full rescues of both scenarios over real WebSockets and CSS checks that fail the build on blurred shadows or `border-left` severity stripes.
 - The layout fits 1280×800 with no page scrollbars.
 - It plays well with no API keys at all.
 

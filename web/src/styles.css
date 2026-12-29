@@ -311,7 +311,8 @@ input:focus-visible {
   color: var(--ink);
 }
 
-.demo-caption {
+/* Two classes, so the dim .panel-label-right rule further down cannot override it. */
+.panel-label-right.demo-caption {
   color: var(--amber);
   font-weight: 600;
 }
