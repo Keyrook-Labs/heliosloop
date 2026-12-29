@@ -64,7 +64,25 @@ const CRYO: Debrief = {
   barge_ins: [{ met: "104:12:20", speaker: "EECOM", method: "voice", duration_ms: 2400, chars: 260 }],
   opr_errors: 0,
   authorization: null,
-  wire: { in: 24, out: 103, prompt: 5, interrupt: 1, dtmf: 17, text: 83, play: 12, language: 3, config: 4, end: 1, ttft_ms_avg: 0.4, chars_rolled_back: 260 },
+  wire: {
+    in: 24,
+    out: 103,
+    prompt: 5,
+    interrupt: 1,
+    dtmf: 17,
+    text: 83,
+    play: 12,
+    language: 3,
+    config: 4,
+    end: 1,
+    ttft_ms_avg: 0.4,
+    chars_rolled_back: 260,
+    latency: {
+      ttft: { count: 5, last_ms: 0.4, p50_ms: 0.4, p95_ms: 0.8 },
+      turn: { count: 5, last_ms: 18.0, p50_ms: 18.0, p95_ms: 24.0 },
+      barge_in_cutover: { count: 1, last_ms: 2.2, p50_ms: 2.2, p95_ms: 2.2 },
+    },
+  },
 };
 
 /** Scenario 02 rescue. */
@@ -108,7 +126,25 @@ const RCS: Debrief = {
   barge_ins: [{ met: "104:12:24", speaker: "FIDO", method: "voice", duration_ms: 2400, chars: 211 }],
   opr_errors: 0,
   authorization: null,
-  wire: { in: 12, out: 90, prompt: 4, interrupt: 1, dtmf: 6, text: 69, play: 9, language: 3, config: 8, end: 1, ttft_ms_avg: 0.4, chars_rolled_back: 211 },
+  wire: {
+    in: 12,
+    out: 90,
+    prompt: 4,
+    interrupt: 1,
+    dtmf: 6,
+    text: 69,
+    play: 9,
+    language: 3,
+    config: 8,
+    end: 1,
+    ttft_ms_avg: 0.4,
+    chars_rolled_back: 211,
+    latency: {
+      ttft: { count: 4, last_ms: 0.4, p50_ms: 0.4, p95_ms: 0.6 },
+      turn: { count: 4, last_ms: 16.0, p50_ms: 16.0, p95_ms: 22.0 },
+      barge_in_cutover: { count: 1, last_ms: 2.0, p50_ms: 2.0, p95_ms: 2.0 },
+    },
+  },
 };
 
 let nextId = 0;

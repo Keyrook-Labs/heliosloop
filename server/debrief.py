@@ -10,6 +10,7 @@ from typing import Any
 
 from .scenarios import SCENARIOS
 from .spacecraft import MET_START, SUCCESS_OUTCOMES, Spacecraft, format_met
+from .telemetry import empty_latency_summary
 
 # key, teletype label, decimals, telemetry channel that grades it ("" = not graded)
 COMMON_MARGINS = (
@@ -184,6 +185,7 @@ def build_debrief(
     craft: Spacecraft,
     events: list[dict[str, Any]],
     wire: dict[str, float],
+    latency: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     scenario = SCENARIOS[craft.scenario]
     events = mask_keyed_numbers(since_reset(events))
@@ -285,5 +287,6 @@ def build_debrief(
             **{k: int(wire.get(k, 0)) for k in ("in", "out", "prompt", "interrupt", "dtmf", "text", "play", "language", "config", "end")},
             "ttft_ms_avg": round(wire.get("ttft_ms_sum", 0) / ttft_count, 1) if ttft_count else None,
             "chars_rolled_back": sum(b["chars"] for b in barge_ins),
+            "latency": latency if isinstance(latency, dict) else empty_latency_summary(),
         },
     }

@@ -454,6 +454,6 @@ def test_server_and_web_versions_match(settings):
     web = Path(__file__).resolve().parent.parent / "web"
     package = json.loads((web / "package.json").read_text())
     lock = json.loads((web / "package-lock.json").read_text())
-    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "1.8.0"
+    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "1.9.0"
     with TestClient(create_app(settings)) as client:
-        assert client.get("/api/health").json()["version"] == "1.8.0"
+        assert client.get("/api/health").json()["version"] == "1.9.0"

@@ -45,6 +45,7 @@ from .orders import ORDER, hold_line, negated_order
 from .rcs import RcsSpacecraft
 from .scenarios import craft_from_dict, new_craft, parse_scenario
 from .spacecraft import CODES, DskyResult, Spacecraft, format_met
+from .telemetry import VoiceLatencyTracker
 
 log = logging.getLogger("helios.relay")
 
@@ -144,11 +145,13 @@ class FlightLoopSession:
         self.copilot_token = ""  # second authorizer's capability; memory only, never broadcast
         self.dsky = fresh_dsky(1)
         self.wire_stats = fresh_wire_stats()
+        self.latency = VoiceLatencyTracker()
         self._sensitive = configured_secrets(ctx.settings)
         self._held = ""  # digits at the end of a streamed reply, kept off the console until whole
         self._keyed = ""  # keypad digits since the last # or *
         self.cut_pending = False  # an interrupt landed; a voice prompt turns it into a cut-in
         self._prompt_at: float | None = None
+        self._turn_at: float | None = None
         self.history: list[dict[str, Any]] = []
         self.last_agent: dict[str, Any] | None = None
         self.snap_next = False
@@ -183,13 +186,21 @@ class FlightLoopSession:
         if kind in stats and kind not in ("in", "out"):
             stats[kind] += 1
         if direction == "in" and kind == "prompt" and frame.get("last", True) and str(frame.get("voicePrompt", "")).strip():
-            self._prompt_at = time.monotonic()
+            now = time.monotonic()
+            self._prompt_at = now
+            self._turn_at = now
         elif direction == "in" and kind == "interrupt":
             self._prompt_at = None
+            self._turn_at = None
         elif direction == "out" and kind == "text" and frame.get("token") and self._prompt_at is not None:
-            stats["ttft_ms_sum"] += (time.monotonic() - self._prompt_at) * 1000
+            ms = (time.monotonic() - self._prompt_at) * 1000
+            stats["ttft_ms_sum"] += ms
             stats["ttft_count"] += 1
+            self.latency.record_ttft(ms)
             self._prompt_at = None
+        if direction == "out" and kind == "text" and frame.get("last") and self._turn_at is not None:
+            self.latency.record_turn((time.monotonic() - self._turn_at) * 1000)
+            self._turn_at = None
 
     def _log(self, type_: str, payload: dict[str, Any]) -> None:
         """Audit trail for the debrief, stamped with mission elapsed time."""
@@ -352,6 +363,7 @@ class FlightLoopSession:
         self.craft = craft_from_dict(st.get("craft", {}))
         self.dsky = fresh_dsky(self.craft.scenario)
         self.wire_stats = {**fresh_wire_stats(), **st.get("wire", {})}
+        self.latency = VoiceLatencyTracker(st.get("voice_latency"))
         self.loop = st.get("loop", 1)
         self.claire_rattled = st.get("claire_rattled", True)
         self.claire_lang = st.get("claire_lang", "en-US")
@@ -374,6 +386,7 @@ class FlightLoopSession:
             "learned": sorted(self.learned),
             "authz": self.authz.to_dict(),
             "wire": dict(self.wire_stats),
+            "voice_latency": self.latency.to_dict(),
         }
 
     def persist(self) -> None:
@@ -397,6 +410,7 @@ class FlightLoopSession:
             "claire": {"rattled": self.claire_rattled, "lang": self.claire_lang},
             "learned": sorted(self.learned),
             "authz": self._authz_view(),
+            "voice_latency": self.latency.summary(),
             "returning": self.returning,
             "ended": self.ended,
         }
@@ -841,6 +855,7 @@ class FlightLoopSession:
 
     # ------------------------------------------------------------ interrupt
     async def on_interrupt(self, heard: str, duration_ms: int) -> None:
+        cut_t0 = time.monotonic()
         # After the outcome an interrupt cuts the sign-off, unless it plainly quotes older speech.
         needle = _words(heard)
         older = bool(needle) and needle not in self._closing_words and any(needle in _words(e["text"]) for e in self.history[: self._closing_from])
@@ -851,12 +866,12 @@ class FlightLoopSession:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
         try:
-            await self._roll_back(heard, duration_ms)
+            await self._roll_back(heard, duration_ms, cut_t0)
         finally:
             if over_closing:
                 self._cut_short.set()  # FLIGHT talked over the sign-off: hang up now
 
-    async def _roll_back(self, heard: str, duration_ms: int) -> None:
+    async def _roll_back(self, heard: str, duration_ms: int, cut_t0: float | None = None) -> None:
         self.snap_next = True
         block: list[dict[str, Any]] = []
         for e in reversed(self.history):
@@ -907,10 +922,19 @@ class FlightLoopSession:
             for e in self.history:
                 if e.get("kind") == "agent" and e.get("loop") in (1, 2):
                     self.learned |= crew.learned_codes(e["text"])
+        cutover_ms = self.latency.record_barge_in_cutover((time.monotonic() - cut_t0) * 1000 if cut_t0 is not None else 0.0)
         self.persist()
         for e in changed:
             await self.broadcast(
-                {"type": "rollback", "entry_id": e["id"], "spoken": e["text"], "tail": e["rolled_back_tail"], "duration_ms": duration_ms, "learned": sorted(self.learned)}
+                {
+                    "type": "rollback",
+                    "entry_id": e["id"],
+                    "spoken": e["text"],
+                    "tail": e["rolled_back_tail"],
+                    "duration_ms": duration_ms,
+                    "cutover_ms": round(cutover_ms, 1),
+                    "learned": sorted(self.learned),
+                }
             )
 
     # ----------------------------------------------------------------- DTMF

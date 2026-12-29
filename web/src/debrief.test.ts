@@ -43,7 +43,25 @@ const RECORD: Debrief = {
   dtmf: "4 3741#",
   dtmf_keys: 6,
   barge_ins: [{ met: "104:12:24", speaker: "FIDO", method: "voice", duration_ms: 2400, chars: 182 }],
-  wire: { in: 12, out: 140, prompt: 3, interrupt: 1, dtmf: 6, text: 60, play: 7, language: 0, config: 4, end: 1, ttft_ms_avg: 1.25, chars_rolled_back: 182 },
+  wire: {
+    in: 12,
+    out: 140,
+    prompt: 3,
+    interrupt: 1,
+    dtmf: 6,
+    text: 60,
+    play: 7,
+    language: 0,
+    config: 4,
+    end: 1,
+    ttft_ms_avg: 1.25,
+    chars_rolled_back: 182,
+    latency: {
+      ttft: { count: 3, last_ms: 1.2, p50_ms: 1.2, p95_ms: 1.5 },
+      turn: { count: 3, last_ms: 42.0, p50_ms: 40.0, p95_ms: 48.0 },
+      barge_in_cutover: { count: 1, last_ms: 3.1, p50_ms: 3.1, p95_ms: 3.1 },
+    },
+  },
 };
 
 // ------------------------------------------------------------------ teletype

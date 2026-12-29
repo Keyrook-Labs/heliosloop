@@ -1,0 +1,38 @@
+# HELIOS LOOP v1.9.0 — 30-Second Judge Fast Path
+
+**Twilio Voice AI Hackathon · Track 2: The Voice-First NPC**  
+*Apollo-era Mission Operations Control Room (1971) over Twilio ConversationRelay: multi-loop crew switching, mid-call French language switching, heard-only barge-in rollback, DTMF DSKY computer entry, and Two-Person Control authorization.*
+
+## 1. Run Locally (or Connect Twilio)
+
+```bash
+.venv/bin/uvicorn server.app:create_app --factory --host 127.0.0.1 --port 8080
+```
+
+Open `http://127.0.0.1:8080/`.
+
+## 2. Verify Live-Call Readiness (`GET /api/preflight`)
+
+```bash
+curl -s http://127.0.0.1:8080/api/preflight | python3 -m json.tool
+```
+
+Checks Twilio HMAC signature enforcement, `/ws/relay` + TwiML endpoints, Voice SDK WebRTC token readiness, outbound protection, LLM provider mode, non-polluting SQLite WAL write health, and all 5 synthesized MOCR audio cues — **zero secrets or raw SIDs exposed**.
+
+## 3. 30-Second Walkthrough
+
+1. **Scenario 01 — Cryo-2 Rupture & Two-Person Control:** Click **Demo rescue ▶** in `HANDSET TRANSPORT` (or open `/?demo=1`). Watch the live ConversationRelay WebSocket run through:
+   - Loop switching (`1` EECOM, `2` FIDO, `3` CAPCOM Claire, `4` AGC-71 DSKY keypad).
+   - **Barge-in heard-only rollback:** click **CUT IN** mid-sentence — unheard TTS tail is struck cleanly and rolled back on the server, measuring exact `barge_in_cutover` latency in milliseconds.
+   - **Mid-call French language switch** on Loop 3 (`en-US → fr-FR`) to calm Claire and rig the LiOH scrubber.
+   - **Two-Person Control (`V37 N42` TEI Ignition):** FIDO proposes a telemetry snapshot, FLIGHT reads back the snapshot number over voice, and step 2 confirms `3742#` on the DSKY (or via a separate Co-Pilot link) to stamp the cryptographic seal.
+2. **Inspect Live Voice Link Latency:** Open **Protocol Inspector** to view real-time `TTFT p50 / p95`, `TURN p50 / p95`, `BARGE-IN CUTOVER`, heard-only rollback count, HMAC signature status, and full redacted wire frames.
+3. **Export A4 Flight Debrief & Wire Audit:** Click **Flight Debrief** to inspect margins, checklist timestamps, Two-Person Authorization Seal, and ConversationRelay latency summary; click **Export Wire Log (.json)** for the server-redacted `heliosloop.audit/v1` report.
+4. **Scenario 02 — RCS Roll Anomaly (`?demo=2`):** Select Scenario `02` in the masthead to watch mid-sentence barge-in take the loop from GNC, isolate Manifold C without isolating healthy quads, and damp the spacecraft roll with the auxiliary bank.
+
+## 4. Verification
+
+```bash
+.venv/bin/pytest -q
+(cd web && npm run typecheck && npm test && npm run build)
+```

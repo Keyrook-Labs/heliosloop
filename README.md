@@ -14,6 +14,12 @@
 
 ![The same mission in a 1024 px side-by-side window: nothing clipped, the procedure ledger still on screen](docs/screenshot-side-by-side.png)
 
+## New in v1.9
+
+- **Voice Link Latency & Barge-In Cutover Telemetry.** `server/telemetry.py` tracks per-turn TTFT, full turn duration, and barge-in cutover latency (interrupt receipt through task cancellation and heard-only transcript rollback completion) with deterministic `p50`/`p95` summaries across live sessions, the MOCR Protocol Inspector waterfall, A4 Flight Debrief wire summaries, and redacted `heliosloop.audit/v1` exports.
+- **Live-Call Pre-Flight Readiness (`GET /api/preflight`) & [JUDGE.md](JUDGE.md).** Deterministic, secret-free readiness check covering Twilio HMAC signature enforcement, `/ws/relay`, Voice SDK browser tokens, outbound protection, LLM provider mode, non-polluting SQLite WAL write health, and all 5 MOCR audio cues.
+- **Version 1.9.0** on the server and the web package.
+
 ## New in v1.8
 
 - **Two-person control on the TEI burn.** `3742#` now needs a second act bound to the same telemetry. FIDO puts a stamped snapshot on the loop (`SNAP-T042-7C1E · CO2 6.1 mmHg · BUS B 27.4 V · ΔV 57.0 m/s · GIMBAL 314°`), FLIGHT reads it back by voice, then the keypad authorizes it. A second person can hold the keypad from their own device. The sealed record shows on the console, in the debrief and in both exports.

@@ -6,9 +6,16 @@ export interface RelayTelemetry {
   session: string;
   /** Server timestamp of the voice turn still waiting for its first text token. */
   promptTs: number | null;
+  /** Server timestamp of the voice turn waiting for its final text frame. */
+  turnStartTs: number | null;
   ttftLast: number; // ms
   ttftSum: number; // ms
   ttftCount: number;
+  ttftSamples: number[];
+  turnLast: number; // ms
+  turnSamples: number[];
+  cutoverLast: number | null; // ms
+  cutoverSamples: number[];
   cutPending: boolean;
   rollbacks: number;
   rolledChars: number;
@@ -25,9 +32,15 @@ export interface RelayTelemetry {
 export const emptyTelemetry: Readonly<RelayTelemetry> = {
   session: "",
   promptTs: null,
+  turnStartTs: null,
   ttftLast: 0,
   ttftSum: 0,
   ttftCount: 0,
+  ttftSamples: [],
+  turnLast: 0,
+  turnSamples: [],
+  cutoverLast: null,
+  cutoverSamples: [],
   cutPending: false,
   rollbacks: 0,
   rolledChars: 0,
@@ -40,26 +53,60 @@ export const emptyTelemetry: Readonly<RelayTelemetry> = {
   dskyRejected: 0,
 };
 
+function appendBounded(list: number[], v: number, max = 256): number[] {
+  const next = list.length >= max ? [...list.slice(-(max - 1)), v] : [...list, v];
+  return next;
+}
+
+export function percentileMs(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
+  return sorted[Math.min(sorted.length - 1, rank - 1)];
+}
+
 type Msg = Record<string, unknown>;
 
 function stepWire(t: RelayTelemetry, dir: unknown, frame: Msg, ts: number): RelayTelemetry {
   if (dir === "in") {
     switch (frame.type) {
       case "setup": // a new relay connection always starts in en-US
-        return { ...t, lang: "en-US", promptTs: null };
+        return { ...t, lang: "en-US", promptTs: null, turnStartTs: null };
       case "prompt": // the server ignores partial and blank prompts, so neither starts a turn
-        return frame.last === false || !String(frame.voicePrompt ?? "").trim() ? t : { ...t, promptTs: ts };
+        return frame.last === false || !String(frame.voicePrompt ?? "").trim()
+          ? t
+          : { ...t, promptTs: ts, turnStartTs: ts };
       case "interrupt":
-        return { ...t, promptTs: null, cutPending: true };
+        return { ...t, promptTs: null, turnStartTs: null, cutPending: true };
       case "dtmf":
         return { ...t, dtmfKeys: t.dtmfKeys + 1 };
       default:
         return t;
     }
   }
-  if (frame.type === "text" && frame.token && t.promptTs !== null) {
-    const ms = Math.max(0, (ts - t.promptTs) * 1000);
-    return { ...t, promptTs: null, ttftLast: ms, ttftSum: t.ttftSum + ms, ttftCount: t.ttftCount + 1 };
+  if (frame.type === "text") {
+    let next = t;
+    if (frame.token && next.promptTs !== null) {
+      const ms = Math.max(0, (ts - next.promptTs) * 1000);
+      next = {
+        ...next,
+        promptTs: null,
+        ttftLast: ms,
+        ttftSum: next.ttftSum + ms,
+        ttftCount: next.ttftCount + 1,
+        ttftSamples: appendBounded(next.ttftSamples, ms),
+      };
+    }
+    if (frame.last && next.turnStartTs !== null) {
+      const turnMs = Math.max(0, (ts - next.turnStartTs) * 1000);
+      next = {
+        ...next,
+        turnStartTs: null,
+        turnLast: turnMs,
+        turnSamples: appendBounded(next.turnSamples, turnMs),
+      };
+    }
+    return next;
   }
   if (frame.type === "language") {
     const to = String(frame.ttsLanguage ?? "");
@@ -80,11 +127,15 @@ export function stepTelemetry(t: RelayTelemetry, msg: Msg): RelayTelemetry {
     const length = String(msg.tail ?? "").length;
     const added = length - (t.tails[id] ?? 0);
     if (added <= 0) return t;
+    const cutover = typeof msg.cutover_ms === "number" && Number.isFinite(msg.cutover_ms) ? Math.max(0, msg.cutover_ms) : null;
+    const isNewBargeIn = t.cutPending;
     return {
       ...t,
       tails: { ...t.tails, [id]: length },
       rolledChars: t.rolledChars + added,
-      rollbacks: t.rollbacks + (t.cutPending ? 1 : 0), // one barge-in can strike several lines
+      rollbacks: t.rollbacks + (isNewBargeIn ? 1 : 0), // one barge-in can strike several lines
+      cutoverLast: isNewBargeIn && cutover !== null ? cutover : t.cutoverLast,
+      cutoverSamples: isNewBargeIn && cutover !== null ? appendBounded(t.cutoverSamples, cutover) : t.cutoverSamples,
       cutPending: false,
     };
   }

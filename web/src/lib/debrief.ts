@@ -55,6 +55,11 @@ export interface Debrief {
     end: number;
     ttft_ms_avg: number | null;
     chars_rolled_back: number;
+    latency: {
+      ttft: { count: number; last_ms: number | null; p50_ms: number | null; p95_ms: number | null };
+      turn: { count: number; last_ms: number | null; p50_ms: number | null; p95_ms: number | null };
+      barge_in_cutover: { count: number; last_ms: number | null; p50_ms: number | null; p95_ms: number | null };
+    };
   };
 }
 
@@ -114,7 +119,25 @@ export function blankDebrief(craft: Craft): Debrief {
     barge_ins: [],
     authorization: null,
     opr_errors: 0,
-    wire: { in: 0, out: 0, prompt: 0, interrupt: 0, dtmf: 0, text: 0, play: 0, language: 0, config: 0, end: 0, ttft_ms_avg: null, chars_rolled_back: 0 },
+    wire: {
+      in: 0,
+      out: 0,
+      prompt: 0,
+      interrupt: 0,
+      dtmf: 0,
+      text: 0,
+      play: 0,
+      language: 0,
+      config: 0,
+      end: 0,
+      ttft_ms_avg: null,
+      chars_rolled_back: 0,
+      latency: {
+        ttft: { count: 0, last_ms: null, p50_ms: null, p95_ms: null },
+        turn: { count: 0, last_ms: null, p50_ms: null, p95_ms: null },
+        barge_in_cutover: { count: 0, last_ms: null, p50_ms: null, p95_ms: null },
+      },
+    },
   };
 }
 
@@ -146,7 +169,8 @@ export function sealLines(s: Seal): [string, string][] {
 
 export function wireLines(d: Debrief): [string, string][] {
   const w = d.wire;
-  return [
+  const lat = w.latency;
+  const rows: [string, string][] = [
     ["FRAMES IN / OUT", `${w.in} / ${w.out}`],
     ["VOICE PROMPTS", String(w.prompt)],
     ["VOICE BARGE-INS", String(d.barge_ins.filter((b) => b.method === "voice").length)],
@@ -158,6 +182,13 @@ export function wireLines(d: Debrief): [string, string][] {
     ["PLAY CUES", String(w.play)],
     ["TTFT AVG (SERVER)", w.ttft_ms_avg === null ? "NO VOICE TURN" : `${w.ttft_ms_avg.toFixed(1)} MS`],
   ];
+  if (lat?.ttft?.p50_ms != null) {
+    rows.push(["TTFT P50 / P95", `${lat.ttft.p50_ms.toFixed(1)} / ${(lat.ttft.p95_ms ?? lat.ttft.p50_ms).toFixed(1)} MS`]);
+  }
+  if (lat?.barge_in_cutover?.p50_ms != null) {
+    rows.push(["BARGE-IN CUTOVER P50", `${lat.barge_in_cutover.p50_ms.toFixed(1)} MS (${lat.barge_in_cutover.count})`]);
+  }
+  return rows;
 }
 
 // ------------------------------------------------------------------ teletype

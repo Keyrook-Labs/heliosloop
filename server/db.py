@@ -85,6 +85,17 @@ class Store:
         with self._lock:
             return self._conn.execute("PRAGMA journal_mode").fetchone()[0]
 
+    def probe_write(self) -> bool:
+        """Verify SQLite write capability using a temporary table that leaves zero persistent rows."""
+        try:
+            with self._lock:
+                self._conn.execute("CREATE TEMP TABLE IF NOT EXISTS _preflight_probe (v INTEGER)")
+                self._conn.execute("INSERT INTO _preflight_probe (v) VALUES (1)")
+                self._conn.execute("DELETE FROM _preflight_probe")
+            return True
+        except sqlite3.Error:
+            return False
+
     # --------------------------------------------------------------- sessions
     def save_session(self, session_id: str, caller_id: str, mode: str, state: dict[str, Any], outcome: str) -> None:
         now = time.time()

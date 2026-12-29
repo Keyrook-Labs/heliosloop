@@ -806,7 +806,11 @@ export default function App() {
                 <>
                   <span>LINK {mode === "sim" ? "WS/SIM" : "STANDBY"}</span>
                   <span>ENGINE {provider}</span>
-                  <span>OS VOICE {osVoiceOn ? "ON" : "MUTED"}</span>
+                  <span title="Voice link TTFT and barge-in cutover telemetry">
+                    {cs.telemetry.ttftCount
+                      ? `TTFT ${Math.round(cs.telemetry.ttftLast)}ms${cs.telemetry.cutoverLast !== null ? ` · CUT ${Math.round(cs.telemetry.cutoverLast)}ms` : ""}`
+                      : `OS VOICE ${osVoiceOn ? "ON" : "MUTED"}`}
+                  </span>
                   <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={() => void runRescueDemo()} title={`Auto-play the Scenario 0${craft.scenario} rescue over the live WebSocket`}>
                     {demoRunning ? "Stop demo" : "Demo rescue ▶"}
                   </button>

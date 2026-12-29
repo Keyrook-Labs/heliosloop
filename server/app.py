@@ -21,12 +21,13 @@ from .config import Settings
 from .db import Store
 from .debrief import build_debrief
 from .llm import DialogueEngine
-from .relay import AppContext, ConsoleHub, FlightLoopSession, console_frame, fresh_wire_stats
+from .relay import AppContext, CUES, ConsoleHub, FlightLoopSession, console_frame, fresh_wire_stats
 from .scenarios import craft_from_dict, new_craft, parse_scenario
+from .telemetry import VoiceLatencyTracker
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:
@@ -110,7 +111,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """A session's spacecraft, caller and wire counters, from memory if it is live."""
         live = ctx.sessions.get(session_id)
         if live:
-            return {"craft": live.craft, "transport": live.mode, "wire": live.wire_stats, "caller_id": live.caller_id, "live": True}
+            return {
+                "craft": live.craft,
+                "transport": live.mode,
+                "wire": live.wire_stats,
+                "latency": live.latency.summary(),
+                "caller_id": live.caller_id,
+                "live": True,
+            }
         row = store.load_session(session_id)
         if not row:
             raise HTTPException(404, "unknown session")
@@ -118,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "craft": craft_from_dict(row["state"].get("craft", {})),
             "transport": row["mode"],
             "wire": {**fresh_wire_stats(), **row["state"].get("wire", {})},
+            "latency": VoiceLatencyTracker(row["state"].get("voice_latency")).summary(),
             "caller_id": row["caller_id"],
             "live": False,
         }
@@ -140,6 +149,68 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "validate_signature": settings.twilio_validate_signature,
             },
             "console_key_required": bool(settings.console_api_key),
+        }
+
+    @app.get("/api/preflight")
+    async def preflight() -> dict[str, Any]:
+        """Deterministic, secret-free live Twilio ConversationRelay readiness check."""
+        audio_dir = Path(settings.audio_dir)
+        cues_present = sum(1 for name in CUES if (audio_dir / name).is_file())
+        sqlite_ok = store.probe_write()
+        https_configured = settings.public_base_url.startswith("https://")
+        sig_ready = bool(settings.twilio_validate_signature and settings.twilio_auth_token)
+        llm_live = ctx.engine.provider != "mock"
+        checks = {
+            "twilio_webhook_signature": {
+                "enforced": bool(settings.twilio_validate_signature),
+                "auth_token_configured": bool(settings.twilio_auth_token),
+                "ready": sig_ready,
+            },
+            "conversation_relay_wss": {
+                "path": "/ws/relay",
+                "simulator": "/ws/sim",
+                "twiml_voice": "/twiml/voice",
+                "twiml_after": "/twiml/after",
+                "https_base_configured": https_configured,
+                "ready": https_configured and sig_ready,
+            },
+            "voice_sdk_browser_token": {
+                "path": "/api/twilio/token",
+                "configured": bool(settings.webrtc_enabled),
+                "ready": bool(settings.webrtc_enabled),
+            },
+            "outbound_calling": {
+                "configured": bool(settings.outbound_enabled),
+                "console_key_protected": bool(settings.console_api_key),
+                "ready": bool(settings.outbound_enabled and settings.console_api_key),
+            },
+            "llm_provider": {
+                "provider": ctx.engine.provider,
+                "model": ctx.engine.model,
+                "mode": "live" if llm_live else "mock",
+                "ready": llm_live,
+            },
+            "sqlite_write": {
+                "journal_mode": store.journal_mode(),
+                "writable": sqlite_ok,
+                "ready": sqlite_ok,
+            },
+            "audio_cues": {
+                "present": cues_present,
+                "expected": len(CUES),
+                "ready": cues_present == len(CUES),
+            },
+        }
+        live_ready = all(
+            checks[k]["ready"]
+            for k in ("twilio_webhook_signature", "conversation_relay_wss", "sqlite_write", "audio_cues")
+        )
+        return {
+            "service": "heliosloop",
+            "version": VERSION,
+            "status": "live-ready" if live_ready else "demo",
+            "live_ready": live_ready,
+            "checks": checks,
         }
 
     @app.post("/twiml/voice")
@@ -249,7 +320,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if session_needs_key(session_id) and not console_key_ok(request.headers, []):
             raise HTTPException(401, "console key required")
         m = load_mission(session_id)
-        record = build_debrief(session_id=session_id, transport=m["transport"], craft=m["craft"], events=store.events(session_id), wire=m["wire"])
+        record = build_debrief(
+            session_id=session_id,
+            transport=m["transport"],
+            craft=m["craft"],
+            events=store.events(session_id),
+            wire=m["wire"],
+            latency=m["latency"],
+        )
         return {**record, "session_id": console_id(session_id)}
 
     @app.get("/api/sessions/{session_id}/audit")

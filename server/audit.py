@@ -427,8 +427,9 @@ def build_audit(
     recorded: list[dict[str, Any]],  # Store.wire_log rows
     configured: Secrets = (),
     server_version: str = "",
+    latency: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    debrief = build_debrief(session_id=session_id, transport=transport, craft=craft, events=events, wire=wire)
+    debrief = build_debrief(session_id=session_id, transport=transport, craft=craft, events=events, wire=wire, latency=latency)
     rows = _attempt_rows(recorded, events)
     log = [
         {"seq": n, "ts": r["ts"], "met": r["met"], "dir": r["dir"], "type": str(f.get("type", "")), "frame": f}
@@ -448,6 +449,7 @@ def build_audit(
         ],
         "ttft_ms_avg": debrief["wire"]["ttft_ms_avg"],
         "chars_rolled_back": debrief["wire"]["chars_rolled_back"],
+        "latency": debrief["wire"]["latency"],
     }
     document = {
         "schema": SCHEMA,
