@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { ProtocolInspector, type HeliosPreflight } from "./components/ProtocolInspector";
 import { aggregateTelemetry, percentileMs } from "./lib/telemetry";
 
 describe("voice link latency waterfall telemetry", () => {
@@ -17,5 +20,52 @@ describe("voice link latency waterfall telemetry", () => {
     expect(t.rollbacks).toBe(1);
     expect(percentileMs([10, 20, 30, 40, 50], 50)).toBe(30);
     expect(percentileMs([10, 20, 30, 40, 50], 95)).toBe(50);
+  });
+
+  it("renders preflight readiness card and SIM DRILLS live caption button inside ProtocolInspector", () => {
+    const telemetry = aggregateTelemetry([]);
+    const preflight = (liveReady: boolean): HeliosPreflight => ({
+      service: "heliosloop",
+      version: "2.2.0",
+      status: liveReady ? "live-ready" : "demo",
+      live_ready: liveReady,
+      checks: {
+        twilio_webhook_signature: { enforced: liveReady, auth_token_configured: liveReady, ready: liveReady },
+        conversation_relay_wss: { path: "/ws/relay", https_base_configured: liveReady, ready: liveReady },
+        voice_sdk_browser_token: { path: "/api/twilio/token", configured: liveReady, ready: liveReady },
+        outbound_calling: { configured: false, console_key_protected: false, ready: false },
+        llm_provider: { provider: liveReady ? "anthropic" : "mock", model: "mock", mode: liveReady ? "live" : "mock", ready: liveReady },
+        sqlite_write: { journal_mode: "wal", writable: true, ready: true },
+        audio_cues: { present: 5, expected: 5, ready: true },
+      },
+    });
+    const render = (liveReady: boolean) =>
+      renderToStaticMarkup(
+        createElement(ProtocolInspector, {
+          open: true,
+          wire: [],
+          telemetry,
+          hmac: { label: "HMAC OFF · SIM", title: "sim", tone: "off" },
+          onClose: () => undefined,
+          onSimulateGlitch: () => undefined,
+          canGlitch: true,
+          onRadioCheck: () => undefined,
+          canRadioCheck: true,
+          onTestPartialCaption: () => undefined,
+          canPartialCaption: true,
+          initialPreflight: preflight(liveReady),
+        }),
+      );
+    const demoHtml = render(false);
+    expect(demoHtml).toContain('id="sim-line-glitch"');
+    expect(demoHtml).toContain('id="sim-silence-nudge"');
+    expect(demoHtml).toContain('id="sim-partial-caption"');
+    expect(demoHtml).toContain("LIVE CAPTION");
+    expect(demoHtml).toContain('id="preflight-card"');
+    expect(demoHtml).toContain('id="preflight-refresh"');
+    expect(demoHtml).toContain("DEMO MODE");
+    expect(demoHtml).toContain("SQLITE WAL · OK");
+    expect(demoHtml).toContain("CUES · 5/5 WAV");
+    expect(render(true)).toContain("LIVE READY");
   });
 });

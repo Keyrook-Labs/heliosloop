@@ -16,6 +16,13 @@
 
 ![HELIOS LOOP Protocol Inspector after triggering LINE GLITCH: inbound ConversationRelay error frame redacted, EECOM S-band static recovery spoken with DSKY fallback, and waterfall showing RECOVERED count](docs/screenshot-glitch-recovery.png)
 
+## New in v2.2
+
+- **Live MOCR Preflight Readiness Card (`#preflight-card`) inside Protocol Inspector.** Opening **Protocol Inspector** fetches `GET /api/preflight` directly with a 1-click **RE-CHECK** button (`#preflight-refresh`), displaying `LIVE READY` / `DEMO MODE`, Twilio HMAC enforcement, `/ws/relay`, SQLite WAL writeability, LLM provider mode, Voice SDK browser token status, and synthesized audio cue count (`5/5 WAV`) — zero secrets exposed.
+- **1-Click `LIVE CAPTION` Redaction Drill (`#sim-partial-caption`) & Dedicated `SIM DRILLS` Toolbar.** All three simulator verification drills (**LINE GLITCH**, **RADIO CHECK**, and **LIVE CAPTION**) sit on a dedicated Apollo MOCR switch bar beneath the inspector header. Clicking **LIVE CAPTION** emits an interim ConversationRelay speech frame (`{"type":"prompt","last":false}`) containing synthetic callback phone and URL patterns so judges can watch `FLIGHT TX…` appear cleanly redacted in the Flight Strip without needing a microphone.
+
+![HELIOS LOOP v2.2.0 Protocol Inspector with live MOCR Preflight card, SIM DRILLS bar, and 1-click LIVE CAPTION redaction drill showing redacted FLIGHT TX in the Flight Strip](docs/screenshot-preflight-caption-v220.png)
+
 ## New in v2.1
 
 - **Live Flight captions.** Interim ConversationRelay speech appears as a recessed `FLIGHT TX…` caption. The server removes phone numbers, credentials and URLs before broadcast, keeps interim speech out of SQLite, and clears the caption when Flight finishes speaking, keys DTMF, cuts in, resets or hangs up.

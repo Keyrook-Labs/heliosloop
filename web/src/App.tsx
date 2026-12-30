@@ -937,6 +937,12 @@ export default function App() {
             }}
             canRadioCheck={mode === "sim" && link === "live" && craft.outcome === "active"}
             onRadioCheck={() => relayRef.current?.sendSilenceTimeout()}
+            canPartialCaption={mode === "sim" && link === "live"}
+            onTestPartialCaption={() =>
+              relayRef.current?.sendPartialPrompt(
+                "Flight 713-555-0142 — Cryo-2 check",
+              )
+            }
           />
         </div>
       </main>

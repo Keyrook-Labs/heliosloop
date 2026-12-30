@@ -124,6 +124,12 @@ export class SimRelay {
     this.sendFrame({ type: "info", event: "silence_timeout" });
   }
 
+  sendPartialPrompt(text: string, lang = this.lang): void {
+    const t = text.trim();
+    if (!t) return;
+    this.sendFrame({ type: "prompt", voicePrompt: t, lang, last: false });
+  }
+
   prompt(text: string, lang = this.lang): void {
     const t = text.trim();
     if (!t) return;

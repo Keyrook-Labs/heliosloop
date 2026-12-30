@@ -1,6 +1,23 @@
+import { useCallback, useEffect, useState } from "react";
 import type { AuditStatus } from "../lib/auditExport";
 import { formatMs, percentileMs, type HmacBadge, type RelayTelemetry } from "../lib/telemetry";
 import type { WireRecord } from "../lib/types";
+
+export interface HeliosPreflight {
+  service: string;
+  version: string;
+  status: "live-ready" | "demo" | string;
+  live_ready: boolean;
+  checks: {
+    twilio_webhook_signature: { enforced: boolean; auth_token_configured: boolean; ready: boolean };
+    conversation_relay_wss: { path: string; https_base_configured: boolean; ready: boolean };
+    voice_sdk_browser_token: { path: string; configured: boolean; ready: boolean };
+    outbound_calling: { configured: boolean; console_key_protected: boolean; ready: boolean };
+    llm_provider: { provider: string; model: string; mode: string; ready: boolean };
+    sqlite_write: { journal_mode: string; writable: boolean; ready: boolean };
+    audio_cues: { present: number; expected: number; ready: boolean };
+  };
+}
 
 interface Props {
   open: boolean;
@@ -17,6 +34,9 @@ interface Props {
   canGlitch?: boolean;
   onRadioCheck?: () => void;
   canRadioCheck?: boolean;
+  onTestPartialCaption?: () => void;
+  canPartialCaption?: boolean;
+  initialPreflight?: HeliosPreflight | null;
 }
 
 function summarize(f: WireRecord["frame"]): string {
@@ -97,38 +117,34 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
 }
 
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false, onRadioCheck, canRadioCheck = false }: Props) {
+export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false, onRadioCheck, canRadioCheck = false, onTestPartialCaption, canPartialCaption = false, initialPreflight = null }: Props) {
+  const [preflight, setPreflight] = useState<HeliosPreflight | null>(initialPreflight);
+  const [preflightBusy, setPreflightBusy] = useState(false);
+
+  const loadPreflight = useCallback(async () => {
+    setPreflightBusy(true);
+    try {
+      const res = await fetch("/api/preflight", { cache: "no-store" });
+      if (res.ok) setPreflight((await res.json()) as HeliosPreflight);
+    } catch {
+      /* offline or SSR unit test */
+    } finally {
+      setPreflightBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open && !initialPreflight) void loadPreflight();
+  }, [open, initialPreflight, loadPreflight]);
+
   if (!open) return null;
   const rows = wire.slice(-120).reverse();
+  const hasDrills = Boolean(onSimulateGlitch || onRadioCheck || onTestPartialCaption);
   return (
     <aside className="inspector" aria-label="Protocol inspector">
       <header className="inspector-head">
         <span>PROTOCOL · RELAY</span>
         <span className="inspector-actions">
-          {onSimulateGlitch && (
-            <button
-              type="button"
-              id="sim-line-glitch"
-              className="btn btn-flat"
-              onClick={onSimulateGlitch}
-              disabled={!canGlitch}
-              title="Send a ConversationRelay error frame to test S-band voice recovery"
-            >
-              LINE GLITCH
-            </button>
-          )}
-          {onRadioCheck && (
-            <button
-              type="button"
-              id="sim-silence-nudge"
-              className="btn btn-flat"
-              onClick={onRadioCheck}
-              disabled={!canRadioCheck}
-              title="Drill a silence timeout on the active flight loop"
-            >
-              RADIO CHECK
-            </button>
-          )}
           {onDemo && (
             <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={onDemo} title="Auto-play the full rescue over the live WebSocket">
               {demoRunning ? "Stop demo" : "Demo rescue ▶"}
@@ -139,7 +155,87 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
           </button>
         </span>
       </header>
+      {hasDrills && (
+        <div className="inspector-drills mono" role="group" aria-label="ConversationRelay simulator drills">
+          <span className="drills-label">SIM DRILLS</span>
+          <span className="inspector-actions">
+            {onSimulateGlitch && (
+              <button
+                type="button"
+                id="sim-line-glitch"
+                className="btn btn-flat"
+                onClick={onSimulateGlitch}
+                disabled={!canGlitch}
+                title="Send a ConversationRelay error frame to test S-band voice recovery"
+              >
+                LINE GLITCH
+              </button>
+            )}
+            {onRadioCheck && (
+              <button
+                type="button"
+                id="sim-silence-nudge"
+                className="btn btn-flat"
+                onClick={onRadioCheck}
+                disabled={!canRadioCheck}
+                title="Drill a silence timeout on the active flight loop"
+              >
+                RADIO CHECK
+              </button>
+            )}
+            {onTestPartialCaption && (
+              <button
+                type="button"
+                id="sim-partial-caption"
+                className="btn btn-flat"
+                onClick={onTestPartialCaption}
+                disabled={!canPartialCaption}
+                title="Send an interim ConversationRelay speech frame (last: false) with synthetic callback phone digits to verify redaction"
+              >
+                LIVE CAPTION
+              </button>
+            )}
+          </span>
+        </div>
+      )}
       <TelemetryStrip t={telemetry} hmac={hmac} />
+      <section className="preflight-panel" id="preflight-card" aria-label="Twilio live preflight readiness">
+        <div className="preflight-head">
+          <span className="tm-label">PREFLIGHT · /api/preflight</span>
+          <span className="preflight-actions">
+            {preflight && (
+              <span className={`preflight-pill mono ${preflight.live_ready ? "is-ready" : "is-demo"}`}>
+                {preflight.live_ready ? "LIVE READY" : "DEMO MODE"}
+              </span>
+            )}
+            <button type="button" id="preflight-refresh" className="btn btn-flat" onClick={() => void loadPreflight()} disabled={preflightBusy}>
+              {preflightBusy ? "CHECKING…" : "RE-CHECK"}
+            </button>
+          </span>
+        </div>
+        {preflight && (
+          <div className="preflight-grid mono">
+            <span className={preflight.checks.twilio_webhook_signature.ready ? "is-ok" : "is-warn"}>
+              HMAC · {preflight.checks.twilio_webhook_signature.enforced ? "ENFORCED" : "SIM OFF"}
+            </span>
+            <span className={preflight.checks.conversation_relay_wss.ready ? "is-ok" : "is-warn"}>
+              WSS · {preflight.checks.conversation_relay_wss.path}
+            </span>
+            <span className={preflight.checks.sqlite_write.ready ? "is-ok" : "is-bad"}>
+              SQLITE {preflight.checks.sqlite_write.journal_mode.toUpperCase()} · {preflight.checks.sqlite_write.writable ? "OK" : "ERR"}
+            </span>
+            <span className={preflight.checks.llm_provider.ready ? "is-ok" : "is-warn"}>
+              LLM · {preflight.checks.llm_provider.provider.toUpperCase()} ({preflight.checks.llm_provider.mode})
+            </span>
+            <span className={preflight.checks.voice_sdk_browser_token.ready ? "is-ok" : "is-warn"}>
+              VOICE SDK · {preflight.checks.voice_sdk_browser_token.configured ? "READY" : "OFF"}
+            </span>
+            <span className={preflight.checks.audio_cues.ready ? "is-ok" : "is-bad"}>
+              CUES · {preflight.checks.audio_cues.present}/{preflight.checks.audio_cues.expected} WAV
+            </span>
+          </div>
+        )}
+      </section>
       <div className="inspector-legend mono">
         <span>
           <span className="dir-in">▼ IN</span> Twilio → server · <span className="dir-out">▲ OUT</span> server → Twilio
