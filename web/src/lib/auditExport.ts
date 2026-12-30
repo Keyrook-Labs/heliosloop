@@ -1,7 +1,9 @@
 /**
  * "Export Wire Log (.json)": downloads the server's audit of one session.
- * The server redacts it (server/audit.py); the client saves the bytes as sent.
+ * The server redacts it (server/audit.py); the client verifies its SHA-256 seal and saves the bytes as sent.
  */
+import { formatSealSuffix, verifyAuditSeal } from "./auditSeal";
+
 export const AUDIT_SCHEMA = "heliosloop.audit/v1";
 
 /** The Protocol Inspector's inline confirmation line. */
@@ -15,6 +17,7 @@ export interface AuditFile {
   body: string;
   frames: number;
   sha256?: string;
+  sealVerified?: boolean;
 }
 
 const REFUSALS: Record<number, string> = {
@@ -50,13 +53,12 @@ export async function fetchAudit(sessionId: string, key: string, fetcher: typeof
   }
   const frames = doc?.wire?.frames;
   if (doc?.schema !== AUDIT_SCHEMA || !Array.isArray(frames)) throw new Error("EXPORT FAILED · NOT AN AUDIT LOG");
-  const rawSha = doc?.integrity?.canonicalSha256;
-  const sha256 = typeof rawSha === "string" && /^[0-9a-f]{64}$/i.test(rawSha) ? rawSha : undefined;
+  const seal = await verifyAuditSeal(body);
   return {
     filename: auditFilename(res.headers.get("content-disposition"), sessionId),
     body,
     frames: frames.length,
-    ...(sha256 ? { sha256 } : {}),
+    ...(seal.sha256 ? { sha256: seal.sha256, sealVerified: seal.status === "verified" } : {}),
   };
 }
 
@@ -83,7 +85,9 @@ export async function exportWireLog(sessionId: string, key: string, fetcher: typ
   try {
     const file = await fetchAudit(sessionId, key, fetcher);
     save(file.filename, file.body);
-    const seal = file.sha256 ? ` · SHA-256 ${file.sha256.slice(0, 8)}…` : "";
+    const seal = formatSealSuffix(
+      file.sha256 ? { status: file.sealVerified === false ? "mismatch" : "verified", sha256: file.sha256 } : { status: "unsealed" },
+    );
     return { tone: "ok", text: `EXPORTED ${file.filename} · ${file.frames} FRAMES${seal}` };
   } catch (e) {
     return { tone: "error", text: (e as Error).message };

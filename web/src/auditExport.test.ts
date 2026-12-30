@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { AUDIT_SCHEMA, auditFilename, auditUrl, exportWireLog, fetchAudit, saveFile, type AuditStatus } from "./lib/auditExport";
+import { canonicalAuditJson, sha256Hex } from "./lib/auditSeal";
 import { emptyTelemetry, hmacBadge } from "./lib/telemetry";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -56,17 +57,20 @@ describe("audit export outcome", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith(NAME, BODY);
   });
 
-  it("surfaces the truncated SHA-256 seal when integrity metadata is present", async () => {
-    const sha = "f0e1d2c3" + "9".repeat(56);
-    const sealed = JSON.stringify({
-      schema: AUDIT_SCHEMA,
-      wire: { frames: [{ seq: 1 }] },
-      integrity: { algorithm: "SHA-256", canonicalSha256: sha },
-    });
+  it("independently verifies a genuine SHA-256 seal via WebCrypto and flags 1-byte tamper", async () => {
+    const base = { schema: AUDIT_SCHEMA, wire: { frames: [{ seq: 1 }] } };
+    const sha = await sha256Hex(canonicalAuditJson(JSON.stringify(base)));
+    const sealed = JSON.stringify({ ...base, integrity: { algorithm: "SHA-256", canonicalSha256: sha } });
     const save = vi.fn();
     expect(await exportWireLog("SIM-0123456789ab", "", reply(200, sealed), save)).toEqual({
       tone: "ok",
-      text: `EXPORTED ${NAME} · 1 FRAMES · SHA-256 f0e1d2c3…`,
+      text: `EXPORTED ${NAME} · 1 FRAMES · SHA-256 ${sha.slice(0, 8)}… ✓`,
+    });
+
+    const tampered = sealed.replace('"seq":1', '"seq":2');
+    expect(await exportWireLog("SIM-0123456789ab", "", reply(200, tampered), save)).toEqual({
+      tone: "ok",
+      text: `EXPORTED ${NAME} · 1 FRAMES · SHA-256 ${sha.slice(0, 8)}… SEAL MISMATCH`,
     });
   });
 
