@@ -1,4 +1,4 @@
-"""Dialogue providers: deterministic mock (offline), Anthropic, OpenAI.
+"""Dialogue providers: deterministic mock (offline), Anthropic, OpenAI, and Google Gemini.
 
 Every provider voices a ``TurnPlan`` that the intent layer already resolved,
 so an LLM can never change spacecraft state or invent DSKY codes. Real
@@ -117,13 +117,27 @@ def history_messages(history: list[dict[str, Any]], loop: int, limit: int = 8) -
 class DialogueEngine:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings
-        self.provider = settings.llm_provider if settings.llm_provider in ("mock", "anthropic", "openai") else "mock"
-        if self.provider == "anthropic" and not settings.anthropic_api_key:
-            log.warning("LLM_PROVIDER=anthropic without ANTHROPIC_API_KEY; using mock engine")
-            self.provider = "mock"
-        if self.provider == "openai" and not settings.openai_api_key:
-            log.warning("LLM_PROVIDER=openai without OPENAI_API_KEY; using mock engine")
-            self.provider = "mock"
+        requested = (settings.llm_provider or "auto").strip().lower()
+        if requested == "auto":
+            if settings.anthropic_api_key:
+                self.provider = "anthropic"
+            elif settings.openai_api_key:
+                self.provider = "openai"
+            elif settings.gemini_api_key:
+                self.provider = "gemini"
+            else:
+                self.provider = "mock"
+        else:
+            self.provider = requested if requested in ("mock", "anthropic", "openai", "gemini") else "mock"
+            if self.provider == "anthropic" and not settings.anthropic_api_key:
+                log.warning("LLM_PROVIDER=anthropic without ANTHROPIC_API_KEY; using mock engine")
+                self.provider = "mock"
+            if self.provider == "openai" and not settings.openai_api_key:
+                log.warning("LLM_PROVIDER=openai without OPENAI_API_KEY; using mock engine")
+                self.provider = "mock"
+            if self.provider == "gemini" and not settings.gemini_api_key:
+                log.warning("LLM_PROVIDER=gemini without GEMINI_API_KEY; using mock engine")
+                self.provider = "mock"
         self._client = client
 
     @property
@@ -132,6 +146,8 @@ class DialogueEngine:
             return self.settings.anthropic_model
         if self.provider == "openai":
             return self.settings.openai_model
+        if self.provider == "gemini":
+            return self.settings.gemini_model
         return "helios-mock-v1"
 
     def scripted(self, plan: TurnPlan, rattled: bool) -> list[Segment]:
@@ -150,7 +166,12 @@ class DialogueEngine:
             messages.append({"role": "user", "content": plan.utterance or "Status."})
         got_any = False
         try:
-            gen = self._anthropic(system, messages) if self.provider == "anthropic" else self._openai(system, messages)
+            if self.provider == "anthropic":
+                gen = self._anthropic(system, messages)
+            elif self.provider == "openai":
+                gen = self._openai(system, messages)
+            else:
+                gen = self._gemini(system, messages)
             async for tok in gen:
                 if tok:
                     got_any = True
@@ -202,6 +223,42 @@ class DialogueEngine:
                 data = json.loads(payload)
                 for choice in data.get("choices", []):
                     yield choice.get("delta", {}).get("content") or ""
+
+    async def _gemini(self, system: str, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+        contents = [
+            {
+                "role": "model" if m["role"] == "assistant" else "user",
+                "parts": [{"text": m["content"]}],
+            }
+            for m in messages
+        ]
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": 160, "temperature": 0.3},
+        }
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.settings.gemini_model}:streamGenerateContent?alt=sse"
+        )
+        headers = {
+            "x-goog-api-key": self.settings.gemini_api_key,
+            "content-type": "application/json",
+        }
+        async with self._http().stream("POST", url, json=body, headers=headers) as r:
+            r.raise_for_status()
+            async for line in r.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if not payload or payload == "[DONE]":
+                    continue
+                data = json.loads(payload)
+                for candidate in data.get("candidates", []):
+                    for part in candidate.get("content", {}).get("parts", []):
+                        text = part.get("text")
+                        if text:
+                            yield text
 
     async def aclose(self) -> None:
         if self._client is not None:

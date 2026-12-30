@@ -45,6 +45,7 @@ _CREDENTIALS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<![A-Za-z0-9])AC[0-9a-fA-F]{8,}"), "AC" + MASK),  # account SID
     (re.compile(r"(?<![A-Za-z0-9])SK[0-9a-fA-F]{8,}"), "SK" + MASK),  # API key SID
     (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{4,}"), "sk-" + MASK),  # LLM API keys
+    (re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{20,}"), "AIza" + MASK),  # Gemini API keys
     (re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{32}(?![A-Za-z0-9])"), MASK),  # bare auth token
     (re.compile(r"(?<![A-Za-z0-9])eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*"), MASK),  # JWT access token
     (re.compile(r"(?i)\bbearer\s+(?P<s>[\w.~+/=-]{8,})"), MASK),
@@ -179,6 +180,7 @@ def configured_secrets(settings: Settings) -> Secrets:
         settings.twilio_twiml_app_sid,
         settings.anthropic_api_key,
         settings.openai_api_key,
+        settings.gemini_api_key,
         settings.console_api_key,
     )
     pairs = [(v, _mask_credential(v)) for v in credentials if len(v) >= MIN_SECRET_LEN]
