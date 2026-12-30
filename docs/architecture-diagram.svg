@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <pattern id="crtgrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#13261A" stroke-width="1" />
+    </pattern>
+    <style>
+      .bg { fill: #090F0B; }
+      .panel { fill: #0D1711; stroke: #28563A; stroke-width: 1.8; }
+      .panel-hi { fill: #102016; stroke: #38E878; stroke-width: 1.8; }
+      .panel-amb { fill: #1A160B; stroke: #D9A234; stroke-width: 1.8; }
+      .panel-red { fill: #1D0F10; stroke: #D14A4F; stroke-width: 1.8; }
+      .title { font: 700 26px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #E7F7EC; letter-spacing: 1.2px; }
+      .sub { font: 500 13.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #7EB691; }
+      .sec { font: 700 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #F4B942; letter-spacing: 1.3px; }
+      .h3 { font: 700 15.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #38E878; }
+      .h3-a { font: 700 15.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #F4B942; }
+      .h3-r { font: 700 15.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #F3787D; }
+      .body { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #B7D6C2; }
+      .dim { font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #69947A; }
+      .badge-g { fill: #112A1B; stroke: #38E878; stroke-width: 1.2; }
+      .badge-a { fill: #28200D; stroke: #F4B942; stroke-width: 1.2; }
+      .badge-r { fill: #2B1214; stroke: #E5484D; stroke-width: 1.2; }
+      .arrow-g { fill: none; stroke: #38E878; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-a { fill: none; stroke: #F4B942; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-d { fill: none; stroke: #57A876; stroke-width: 2; stroke-dasharray: 6 5; stroke-linecap: round; }
+      .lbl { font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #F4B942; }
+    </style>
+    <marker id="mg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38E878" />
+    </marker>
+    <marker id="ma" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#F4B942" />
+    </marker>
+  </defs>
+
+  <rect width="1600" height="900" class="bg" />
+  <rect width="1600" height="900" fill="url(#crtgrid)" opacity="0.55" />
+
+  <!-- Header -->
+  <rect x="44" y="32" width="1512" height="62" rx="10" class="panel" />
+  <circle cx="72" cy="63" r="7" fill="#38E878" />
+  <text x="94" y="59" class="title">HELIOS LOOP · 1971 MOCR TWILIO VOICE-FIRST ARCHITECTURE</text>
+  <text x="94" y="80" class="sub">Track 2: The Voice-First NPC · 4 Interruptible Bilingual Voice Loops · AGC-71 DSKY DTMF · Cryptographic Two-Person Burn Control</text>
+  <rect x="1220" y="45" width="316" height="36" rx="6" class="badge-a" />
+  <text x="1378" y="68" text-anchor="middle" class="h3-a">744 TESTS · 5 WAV CUES · HMAC</text>
+
+  <!-- Column 1: Flight Director & Twilio S-Band Relay -->
+  <rect x="44" y="114" width="320" height="668" rx="12" class="panel" />
+  <text x="64" y="142" class="sec">01 // FLIGHT &amp; S-BAND EDGE</text>
+
+  <rect x="64" y="160" width="280" height="128" rx="8" class="panel-hi" />
+  <text x="80" y="186" class="h3">FLIGHT Handset (PSTN / SDK)</text>
+  <text x="80" y="208" class="body" font-size="11.5">• Calls Twilio line or Voice SDK</text>
+  <text x="80" y="228" class="body" font-size="11.5">• Cuts in mid-sentence on loops</text>
+  <text x="80" y="248" class="body" font-size="11.5">• Keys DSKY VERB/NOUN via DTMF</text>
+  <text x="80" y="272" class="dim">2102# · 2508# · 3742# · 3741#</text>
+
+  <rect x="64" y="314" width="280" height="236" rx="8" class="panel-amb" />
+  <text x="80" y="340" class="h3-a">Twilio ConversationRelay</text>
+  <rect x="80" y="354" width="248" height="26" rx="5" class="badge-a" />
+  <text x="204" y="372" text-anchor="middle" class="body">POST /twiml/voice → /ws/relay</text>
+  <text x="80" y="404" class="body">• Dynamic per-loop Neural2 voices</text>
+  <text x="80" y="424" class="body">  via live config/language frames</text>
+  <text x="80" y="444" class="body">• Bilingual en-US ↔ fr-FR switch</text>
+  <text x="80" y="464" class="body">• Procedural WAV play cues:</text>
+  <text x="80" y="484" class="body">  Quindar 2525/2475Hz · Alarm · DSKY</text>
+  <text x="80" y="514" class="body">• HMAC-SHA1 X-Twilio-Signature</text>
+  <text x="80" y="534" class="dim">POST /twiml/after · /api/twilio/token</text>
+
+  <rect x="64" y="576" width="280" height="186" rx="8" class="panel-red" />
+  <text x="80" y="602" class="h3-r">Two-Person Co-Pilot Pad</text>
+  <text x="80" y="626" class="body">• Second human opens phone URL</text>
+  <text x="80" y="646" class="body">• Verifies immutable FIDO hash:</text>
+  <rect x="80" y="660" width="248" height="28" rx="5" class="badge-r" />
+  <text x="204" y="679" text-anchor="middle" class="body">SNAP-T039-4D74 (SHA-256)</text>
+  <text x="80" y="712" class="body">• Authorizes TEI burn interlock</text>
+  <text x="80" y="742" class="dim">POST /api/copilot/{tok}/authorize</text>
+
+  <!-- Column 2: 1971 MOCR Engine -->
+  <rect x="424" y="114" width="676" height="668" rx="12" class="panel" />
+  <text x="444" y="142" class="sec">02 // FASTAPI MOCR FLIGHT ENGINE &amp; 4 INTERRUPTIBLE NPC LOOPS</text>
+
+  <rect x="444" y="160" width="636" height="106" rx="8" class="panel-hi" />
+  <text x="462" y="186" class="h3">Relay Frame Multiplexer · /ws/relay (Live) &amp; /ws/sim (Zero-Key)</text>
+  <text x="462" y="208" class="body">IN  ▼  setup · prompt (last:false|true) · interrupt · dtmf · error</text>
+  <text x="462" y="228" class="body">OUT ▲  text (tokens) · language (en-US/fr-FR) · play (5 WAV cues) · end</text>
+  <text x="462" y="250" class="dim" font-size="11">Redacted FLIGHT TX… captions · 16s radio checks · 3s S-band glitch recovery</text>
+
+  <!-- 4 Loops Grid -->
+  <rect x="444" y="286" width="150" height="168" rx="8" class="panel" />
+  <text x="458" y="312" class="h3">LOOP 1 · EECOM</text>
+  <text x="458" y="332" class="body">Elena Vance</text>
+  <text x="458" y="354" class="dim">en-US-Neural2-F</text>
+  <text x="458" y="378" class="body">Cryo O2 &amp; Bus B</text>
+  <text x="458" y="398" class="body">telemetry + fast</text>
+  <text x="458" y="418" class="body">barge-in readback</text>
+
+  <rect x="606" y="286" width="150" height="168" rx="8" class="panel" />
+  <text x="620" y="312" class="h3">LOOP 2 · FIDO</text>
+  <text x="620" y="332" class="body">Marcus Okafor</text>
+  <text x="620" y="354" class="dim">en-US-Neural2-D</text>
+  <text x="620" y="378" class="body">TEI ΔV math &amp;</text>
+  <text x="620" y="398" class="body">hashed snapshot</text>
+  <text x="620" y="418" class="body">GNC disagreement</text>
+
+  <rect x="768" y="286" width="150" height="168" rx="8" class="panel-amb" />
+  <text x="778" y="312" class="h3-a" style="font-size:13.2px">LOOP 3 · CAPCOM</text>
+  <text x="782" y="332" class="body">Cmdr. Laurent</text>
+  <text x="782" y="354" class="dim">en-US ↔ fr-FR</text>
+  <text x="782" y="378" class="body">Stressed crew</text>
+  <text x="782" y="398" class="body">French switch +</text>
+  <text x="782" y="418" class="body">LiOH bypass GO</text>
+
+  <rect x="930" y="286" width="150" height="168" rx="8" class="panel-hi" />
+  <text x="944" y="312" class="h3">LOOP 4 · DSKY</text>
+  <text x="944" y="332" class="body">AGC-71 Computer</text>
+  <text x="944" y="354" class="dim">Keypad DTMF</text>
+  <text x="944" y="378" class="body">V21 N02 · V25 N08</text>
+  <text x="944" y="398" class="body">V37 N42 · V37 N41</text>
+  <text x="944" y="418" class="body">Interlock guard</text>
+
+  <!-- Physics + Audit -->
+  <rect x="444" y="476" width="310" height="286" rx="8" class="panel" />
+  <text x="462" y="504" class="h3">Real-Time Lunar Physics Core</text>
+  <text x="462" y="530" class="body">• Scenario 01: Cryo O2 drop, Bus B</text>
+  <text x="462" y="550" class="body">  undervolt, Cabin CO2 &amp; TEI ΔV decay</text>
+  <text x="462" y="574" class="body">• Scenario 02: RCS Quad-C stuck</text>
+  <text x="462" y="594" class="body">  thruster roll climbing toward 12°/s</text>
+  <text x="462" y="618" class="body">• Deterministic negation &amp; readback</text>
+  <text x="462" y="638" class="body">  verification before unlocking burns</text>
+  <text x="462" y="662" class="body">• LLM dialogue adapter + deterministic</text>
+  <text x="462" y="682" class="body">  offline simulator parity</text>
+  <text x="462" y="724" class="dim">HELIOS_TIME_SCALE · SQLite WAL</text>
+  <text x="462" y="744" class="dim">GET /api/sessions/{id} · /reset</text>
+
+  <rect x="770" y="476" width="310" height="286" rx="8" class="panel" />
+  <text x="788" y="504" class="h3">Audit, Redaction &amp; Preflight</text>
+  <text x="788" y="530" class="body" font-size="12">• server/audit.py scrubs phones,</text>
+  <text x="788" y="550" class="body" font-size="12">  URLs, tokens &amp; CallSids before</text>
+  <text x="788" y="570" class="body" font-size="12">  wire broadcast or JSON export</text>
+  <text x="788" y="594" class="body" font-size="12">• VoiceLatencyTracker records</text>
+  <text x="788" y="614" class="body" font-size="12">  TTFT, Turn &amp; Cutover p50/p95</text>
+  <text x="788" y="638" class="body" font-size="12">• GET /api/preflight verifies</text>
+  <text x="788" y="658" class="body" font-size="12">  HMAC, WSS, WAL, LLM &amp; 5 WAVs</text>
+  <text x="788" y="724" class="dim">GET /api/preflight · /api/health</text>
+  <text x="788" y="744" class="dim">GET /api/sessions/{id}/audit</text>
+
+  <!-- Column 3: MOCR CRT Console -->
+  <rect x="1160" y="114" width="396" height="668" rx="12" class="panel" />
+  <text x="1180" y="142" class="sec">03 // APOLLO MOCR CRT CONSOLE</text>
+
+  <rect x="1180" y="160" width="356" height="254" rx="8" class="panel-hi" />
+  <text x="1198" y="186" class="h3">Phosphor Telemetry &amp; DSKY UI</text>
+  <text x="1198" y="208" class="dim">WSS /ws/console/{session_id}</text>
+  <text x="1198" y="234" class="body">• Live CRT2 orbital trajectory &amp; O2/V/CO2</text>
+  <text x="1198" y="254" class="body">• Interactive 7-Segment AGC-71 DSKY</text>
+  <text x="1198" y="274" class="body">• Emergency Procedure Interlock Matrix</text>
+  <text x="1198" y="294" class="body">• Flight Strip with red strike-through on</text>
+  <text x="1198" y="314" class="body">  unheard barge-in rollback chars</text>
+  <text x="1198" y="334" class="body">• Keyless Watch Live Calls PSTN monitor</text>
+  <text x="1198" y="354" class="body">• SIM DRILLS: Glitch · Check · Caption</text>
+  <text x="1198" y="388" class="dim">1280×800 &amp; 1024×800 Zero-Overflow</text>
+
+  <rect x="1180" y="438" width="356" height="150" rx="8" class="panel-amb" />
+  <text x="1198" y="464" class="h3-a">Protocol Inspector Drawer</text>
+  <text x="1198" y="488" class="body">• Live /api/preflight CRT diagnostics</text>
+  <text x="1198" y="508" class="body">• Voice Link Waterfall (TTFT/TURN/CUT)</text>
+  <text x="1198" y="528" class="body">• Hide-Tokens filter + full wire log</text>
+  <text x="1198" y="560" class="dim">Export heliosloop.audit/v1 (.json)</text>
+
+  <rect x="1180" y="612" width="356" height="150" rx="8" class="panel" />
+  <text x="1198" y="638" class="h3">A4 Teletype Flight Debrief</text>
+  <text x="1198" y="662" class="body">• Mission seal, timeline &amp; procedure proof</text>
+  <text x="1198" y="682" class="body">• Verified two-person snapshot hash</text>
+  <text x="1198" y="702" class="body">• Redacted Markdown &amp; print-ready sheet</text>
+  <text x="1198" y="734" class="dim">GET /api/sessions/{id}/debrief</text>
+
+  <!-- Arrows -->
+  <path d="M204 288 V312" class="arrow-g" marker-end="url(#mg)" />
+  <path d="M344 424 H414 V212 H442" class="arrow-g" marker-start="url(#mg)" marker-end="url(#mg)" />
+  <text x="348" y="412" class="lbl">WSS</text>
+  <path d="M344 668 H414 V614 H442" class="arrow-a" marker-end="url(#ma)" />
+  <text x="348" y="656" class="lbl">2-Person</text>
+  <path d="M1100 248 H1178" class="arrow-g" marker-end="url(#mg)" />
+  <text x="1108" y="236" class="lbl">WS Push</text>
+  <path d="M1080 618 H1130 V514 H1178" class="arrow-d" marker-end="url(#mg)" />
+  <path d="M1080 688 H1178" class="arrow-a" marker-end="url(#ma)" />
+
+  <!-- Footer -->
+  <rect x="44" y="806" width="1512" height="58" rx="10" class="panel" />
+  <circle cx="76" cy="835" r="6" fill="#38E878" />
+  <text x="92" y="840" class="body">ConversationRelay Live Voice + Dynamic Neural2 Voices</text>
+  <circle cx="520" cy="835" r="6" fill="#F4B942" />
+  <text x="536" y="840" class="body">Two-Person Snapshot Control + Bilingual fr-FR Switch</text>
+  <circle cx="984" cy="835" r="6" fill="#E5484D" />
+  <text x="1000" y="840" class="body">Heard-Only Barge-In &amp; Redacted Audit</text>
+  <text x="1532" y="840" text-anchor="end" class="dim">github.com/Keyrook-Labs/heliosloop</text>
+</svg>

@@ -68,4 +68,26 @@ describe("voice link latency waterfall telemetry", () => {
     expect(demoHtml).toContain("CUES · 5/5 WAV");
     expect(render(true)).toContain("LIVE READY");
   });
+
+  it("filters verbose outbound text tokens when Hide tokens is enabled", () => {
+    const telemetry = aggregateTelemetry([]);
+    const wire = [
+      { session_id: "SIM-1", type: "wire" as const, dir: "in" as const, ts: 1, frame: { type: "prompt", voicePrompt: "Status", last: true } },
+      { session_id: "SIM-1", type: "wire" as const, dir: "out" as const, ts: 2, frame: { type: "text", token: "Cryo-2 ", last: false } },
+      { session_id: "SIM-1", type: "wire" as const, dir: "out" as const, ts: 3, frame: { type: "text", token: "venting.", last: true } },
+    ];
+    const hiddenHtml = renderToStaticMarkup(
+      createElement(ProtocolInspector, {
+        open: true,
+        wire,
+        telemetry,
+        hmac: { label: "HMAC OFF · SIM", title: "sim", tone: "off" },
+        onClose: () => undefined,
+        initialHideTokens: true,
+      }),
+    );
+    expect(hiddenHtml).toContain("Hide tokens (2)");
+    expect(hiddenHtml).toContain("prompt");
+    expect(hiddenHtml).not.toContain("Cryo-2 ");
+  });
 });

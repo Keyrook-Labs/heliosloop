@@ -4,6 +4,8 @@
 
 ![Crisis: EECOM cut off mid-callout, O2 venting, step 01 cross-linked to its CRT tile, EECOM's readback and the DSKY](docs/screenshot-crisis.png)
 
+![HELIOS LOOP 1971 MOCR Twilio ConversationRelay architecture: 4 interruptible bilingual NPC loops, AGC-71 DSKY DTMF, lunar physics core, Two-Person Co-Pilot Pad, and Protocol Inspector](docs/architecture-diagram.png)
+
 ![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL, and the handset caption bar reading DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR](docs/screenshot-console.png)
 
 ![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held near 7.2°/s on the FDAI, GNC reading back V37 N41 and the DSKY prompting for it](docs/screenshot-scenario2.png)

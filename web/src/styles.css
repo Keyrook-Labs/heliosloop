@@ -2101,6 +2101,28 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+.legend-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--alu);
+  font-size: 9.5px;
+  user-select: none;
+}
+
+.legend-filter input {
+  accent-color: var(--phosphor);
+  margin: 0;
+  cursor: pointer;
+}
+
 .btn-export {
   flex: none;
   color: var(--phosphor);

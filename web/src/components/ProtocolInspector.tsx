@@ -117,9 +117,10 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
 }
 
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false, onRadioCheck, canRadioCheck = false, onTestPartialCaption, canPartialCaption = false, initialPreflight = null }: Props) {
+export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false, onRadioCheck, canRadioCheck = false, onTestPartialCaption, canPartialCaption = false, initialPreflight = null, initialHideTokens = false }: Props & { initialHideTokens?: boolean }) {
   const [preflight, setPreflight] = useState<HeliosPreflight | null>(initialPreflight);
   const [preflightBusy, setPreflightBusy] = useState(false);
+  const [hideTokens, setHideTokens] = useState(initialHideTokens);
 
   const loadPreflight = useCallback(async () => {
     setPreflightBusy(true);
@@ -138,7 +139,9 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
   }, [open, initialPreflight, loadPreflight]);
 
   if (!open) return null;
-  const rows = wire.slice(-120).reverse();
+  const recent = wire.slice(-120).reverse();
+  const rows = hideTokens ? recent.filter((r) => r.frame.type !== "text") : recent;
+  const hiddenTokenCount = recent.length - rows.length;
   const hasDrills = Boolean(onSimulateGlitch || onRadioCheck || onTestPartialCaption);
   return (
     <aside className="inspector" aria-label="Protocol inspector">
@@ -237,25 +240,35 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
         )}
       </section>
       <div className="inspector-legend mono">
-        <span>
-          <span className="dir-in">▼ IN</span> Twilio → server · <span className="dir-out">▲ OUT</span> server → Twilio
+        <span className="legend-dirs">
+          <span className="dir-in">▼ IN</span> · <span className="dir-out">▲ OUT</span>
         </span>
-        <button
-          type="button"
-          className="btn btn-flat btn-export"
-          onClick={onExport}
-          disabled={!onExport || exportStatus?.tone === "busy"}
-          title={onExport ? "Download this session's wire log and mission audit, redacted by the server" : "Open the flight loop to record a wire log"}
-        >
-          Export Wire Log (.json)
-        </button>
+        <span className="legend-controls">
+          <label className="legend-filter" title="Hide outbound text token frames to inspect protocol events cleanly">
+            <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
+            <span>Hide tokens{hiddenTokenCount > 0 ? ` (${hiddenTokenCount})` : ""}</span>
+          </label>
+          <button
+            type="button"
+            className="btn btn-flat btn-export"
+            onClick={onExport}
+            disabled={!onExport || exportStatus?.tone === "busy"}
+            title={onExport ? "Download this session's wire log and mission audit, redacted by the server" : "Open the flight loop to record a wire log"}
+          >
+            Export Wire Log (.json)
+          </button>
+        </span>
       </div>
       {/* Always mounted so screen readers hear the confirmation arrive. */}
       <div className={`inspector-export mono ${exportStatus ? `tone-${exportStatus.tone}` : ""}`} role="status">
         {exportStatus?.text}
       </div>
       <div className="inspector-body mono">
-        {rows.length === 0 && <div className="inspector-empty">No frames yet.</div>}
+        {rows.length === 0 && (
+          <div className="inspector-empty">
+            {hiddenTokenCount > 0 ? `All ${hiddenTokenCount} recent frames are text tokens (hidden).` : "No frames yet."}
+          </div>
+        )}
         {rows.map((r, i) => (
           <div key={`${r.ts}-${i}`} className={`frame frame-${r.dir}`}>
             <span className="frame-dir">{r.dir === "in" ? "▼" : "▲"}</span>
