@@ -10,6 +10,8 @@ services:
       mountPath: /data
       sizeGB: 1
     envVars:
+      - key: PORT
+        value: "8000"
       - key: HELIOS_DB_PATH
         value: /data/helios.db
       - key: LLM_PROVIDER
@@ -31,8 +33,10 @@ services:
       - key: TWILIO_TWIML_APP_SID
         sync: false
       - key: CONSOLE_API_KEY
-        sync: false
+        generateValue: true
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
         sync: false
