@@ -55,6 +55,12 @@ _CREDENTIALS: tuple[tuple[re.Pattern[str], str], ...] = (
 _SEP = r"(?:\s{0,2}[.,-]?\s{0,2})"
 # A call SID names one caller's call. Four characters are enough to tell calls apart.
 _CALL_SID = re.compile(r"(?<![A-Za-z0-9])CA[0-9a-fA-F]{8,}")
+_CAPTION_URL = re.compile(
+    r"(?i)\b(?:[a-z][\w+.-]*://|https?:/{0,2}|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}\b)[^\s<>]*"
+)
+_CAPTION_CREDENTIAL = re.compile(
+    r"(?<![A-Za-z0-9])(?:[A-Z]{2}[0-9a-fA-F]{32}|(?:AC|CA|SK|AP)[0-9a-fA-F]+|CA…[0-9a-fA-F]{4}|sk-[\w-]*|[0-9a-fA-F]{16,})"
+)
 # Telemetry, MET stamps (104:12:08), DSKY keystrokes and session ids must not match.
 _PHONE = re.compile(
     r"\+\d(?:[\s().-]{0,2}\d){6,14}(?!\d)"  # +1 (415) 555-0100
@@ -305,6 +311,18 @@ def open_number_at(text: str) -> int:
 def redact_console(value: Any, configured: Secrets = ()) -> Any:
     """What a live console subscriber may see of a frame or a session view."""
     return redact(value, configured, console=True)
+
+
+def redact_partial_prompt(text: str, configured: Secrets = ()) -> str:
+    """Scrub live STT hypotheses, including an unfinished trailing number."""
+    text, _ = _as_displayed(text)
+    secrets = tuple((_as_displayed(value)[0], MASK) for value, _ in configured)
+    text = _CAPTION_URL.sub("[redacted-url]", text)
+    safe = _CAPTION_CREDENTIAL.sub(MASK, redact(text, secrets, console=True)).strip()
+    cut = open_number_at(safe + " ")
+    if cut < len(safe):
+        safe = safe[:cut].rstrip() + " " + PHONE_REDACTED
+    return " ".join(safe.split())
 
 
 def redact_entry(entry: dict[str, Any], configured: Secrets = ()) -> dict[str, Any]:

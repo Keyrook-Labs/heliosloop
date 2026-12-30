@@ -28,6 +28,7 @@ export interface RelayTelemetry {
   dskyCommands: number;
   dskyRejected: number;
   errorRecoveries?: number;
+  silenceReprompts: number;
 }
 
 export const emptyTelemetry: Readonly<RelayTelemetry> = {
@@ -53,6 +54,7 @@ export const emptyTelemetry: Readonly<RelayTelemetry> = {
   dskyCommands: 0,
   dskyRejected: 0,
   errorRecoveries: 0,
+  silenceReprompts: 0,
 };
 
 function appendBounded(list: number[], v: number, max = 256): number[] {
@@ -126,6 +128,10 @@ export function stepTelemetry(t: RelayTelemetry, msg: Msg): RelayTelemetry {
   // A different session id means the console now follows another call: start over.
   if (sid && sid !== t.session) t = t.session ? { ...emptyTelemetry, session: sid } : { ...t, session: sid };
   if (msg.type === "wire") return stepWire(t, msg.dir, msg.frame as Msg, Number(msg.ts));
+  if (msg.type === "snapshot" || msg.type === "state") {
+    const count = (msg.voice_latency as { silence_reprompts?: number } | undefined)?.silence_reprompts;
+    if (typeof count === "number" && count !== t.silenceReprompts) return { ...t, silenceReprompts: count };
+  }
   if (msg.type === "rollback") {
     const id = Number(msg.entry_id);
     const length = String(msg.tail ?? "").length;

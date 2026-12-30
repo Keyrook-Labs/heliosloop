@@ -16,6 +16,14 @@
 
 ![HELIOS LOOP Protocol Inspector after triggering LINE GLITCH: inbound ConversationRelay error frame redacted, EECOM S-band static recovery spoken with DSKY fallback, and waterfall showing RECOVERED count](docs/screenshot-glitch-recovery.png)
 
+## New in v2.1
+
+- **Live Flight captions.** Interim ConversationRelay speech appears as a recessed `FLIGHT TX…` caption. The server removes phone numbers, credentials and URLs before broadcast, keeps interim speech out of SQLite, and clears the caption when Flight finishes speaking, keys DTMF, cuts in, resets or hangs up.
+- **Mission-aware radio checks.** After 16 seconds of silence, the active loop sounds the comm beep and calls Flight with current telemetry or the next procedure step. Each stretch of silence allows two checks. Set `HELIOS_SILENCE_REPROMPT_SEC` to override the interval or to `0` to disable automatic checks. When `HELIOS_TICK_SECONDS=0`, automatic checks default to off.
+- **One-click drill.** With the simulator open, use **RADIO CHECK** beside **LINE GLITCH** in the Protocol Inspector. The Voice Link Waterfall shows the check count, which also appears in the `heliosloop.audit/v1` wire summary.
+
+![HELIOS LOOP v2.1.0 Protocol Inspector after clicking RADIO CHECK: EECOM mission-aware radio check with live O2/Bus B telemetry & DSKY codes, comm_beep.wav cue, and 1 CHK in Voice Link Waterfall](docs/screenshot-silence-nudge.png)
+
 ## New in v2.0
 
 - **Graceful S-Band ConversationRelay Error-Frame Recovery & `LINE GLITCH` Drill.** Inbound Twilio ConversationRelay `{"type": "error"}` frames are sanitized via `server/audit.py` redaction + URL stripping before logging or broadcast, and immediately trigger an active-loop in-character static recovery (EECOM, FIDO, Cmdr. Claire Laurent in `en-US` or `fr-FR`, or AGC-71 DSKY keypad fallback) preceded by `comm_beep.wav`, protected by a 3-second anti-storm cooldown (max 3 consecutive recoveries). Recovery counts flow into `server/telemetry.py`, the Protocol Inspector waterfall (`· N RECOVERED`), and `heliosloop.audit/v1` exports, with a 1-click **LINE GLITCH** drill (`#sim-line-glitch`) inside the Protocol Inspector.

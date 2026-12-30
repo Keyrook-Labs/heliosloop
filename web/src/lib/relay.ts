@@ -120,6 +120,10 @@ export class SimRelay {
     this.sendFrame({ type: "error", description, code });
   }
 
+  sendSilenceTimeout(): void {
+    this.sendFrame({ type: "info", event: "silence_timeout" });
+  }
+
   prompt(text: string, lang = this.lang): void {
     const t = text.trim();
     if (!t) return;

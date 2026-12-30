@@ -1,4 +1,4 @@
-# HELIOS LOOP v2.0.0 — 30-Second Judge Fast Path
+# HELIOS LOOP v2.1.0 — 30-Second Judge Fast Path
 
 **Twilio Voice AI Hackathon · Track 2: The Voice-First NPC**  
 *Apollo-era Mission Operations Control Room (1971) over Twilio ConversationRelay: multi-loop crew switching, mid-call French language switching, heard-only barge-in rollback, DTMF DSKY computer entry, and Two-Person Control authorization.*
@@ -27,6 +27,7 @@ Checks Twilio HMAC signature enforcement, `/ws/relay` + TwiML endpoints, Voice S
    - **Mid-call French language switch** on Loop 3 (`en-US → fr-FR`) to calm Claire and rig the LiOH scrubber.
    - **Two-Person Control (`V37 N42` TEI Ignition):** FIDO proposes a telemetry snapshot, FLIGHT reads back the snapshot number over voice, and step 2 confirms `3742#` on the DSKY (or via a separate Co-Pilot link) to stamp the cryptographic seal.
 2. **Inspect Live Voice Link Latency & Error Recovery:** Open **Protocol Inspector** to view real-time `TTFT p50 / p95`, `TURN p50 / p95`, `BARGE-IN CUTOVER`, heard-only rollback count, HMAC signature status, and full redacted wire frames. Click **LINE GLITCH** during a simulated run to send a real Twilio `{"type":"error","code":64101}` frame and watch the active Apollo loop speak an in-character recovery prompt (EECOM / FIDO / Claire EN or FR / DSKY) with anti-storm throttling.
+   - Click **RADIO CHECK** to trigger the active loop's silence check-in and watch the waterfall's `CHK` tally. On a live call, interim speech appears as a redacted `FLIGHT TX…` caption until Flight finishes or cuts in.
 3. **Export A4 Flight Debrief & Wire Audit:** Click **Flight Debrief** to inspect margins, checklist timestamps, Two-Person Authorization Seal, and ConversationRelay latency summary; click **Export Wire Log (.json)** for the server-redacted `heliosloop.audit/v1` report.
 4. **Scenario 02 — RCS Roll Anomaly (`?demo=2`):** Select Scenario `02` in the masthead to watch mid-sentence barge-in take the loop from GNC, isolate Manifold C without isolating healthy quads, and damp the spacecraft roll with the auxiliary bank.
 

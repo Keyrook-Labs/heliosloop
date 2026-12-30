@@ -39,6 +39,7 @@ def empty_latency_summary() -> dict[str, Any]:
         "turn": _metric_summary([]),
         "barge_in_cutover": _metric_summary([]),
         "error_recoveries": 0,
+        "silence_reprompts": 0,
     }
 
 
@@ -51,6 +52,7 @@ class VoiceLatencyTracker:
         self.turn_ms: list[float] = self._clean(raw.get("turn_ms"))
         self.barge_in_cutover_ms: list[float] = self._clean(raw.get("barge_in_cutover_ms"))
         self.error_recoveries: int = max(0, int(raw.get("error_recoveries", 0) or 0))
+        self.silence_reprompts: int = max(0, int(raw.get("silence_reprompts", 0) or 0))
 
     @staticmethod
     def _clean(items: Any) -> list[float]:
@@ -86,12 +88,17 @@ class VoiceLatencyTracker:
         self.error_recoveries += 1
         return self.error_recoveries
 
+    def record_silence_reprompt(self) -> int:
+        self.silence_reprompts += 1
+        return self.silence_reprompts
+
     def summary(self) -> dict[str, Any]:
         return {
             "ttft": _metric_summary(self.ttft_ms),
             "turn": _metric_summary(self.turn_ms),
             "barge_in_cutover": _metric_summary(self.barge_in_cutover_ms),
             "error_recoveries": self.error_recoveries,
+            "silence_reprompts": self.silence_reprompts,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,4 +107,5 @@ class VoiceLatencyTracker:
             "turn_ms": list(self.turn_ms),
             "barge_in_cutover_ms": list(self.barge_in_cutover_ms),
             "error_recoveries": self.error_recoveries,
+            "silence_reprompts": self.silence_reprompts,
         }

@@ -49,14 +49,20 @@ class Settings:
     voice_fr: str = "fr-FR-Neural2-A"
     time_scale: float = 1.0  # mission seconds per wall-clock second; 0 freezes the crisis clock
     tick_seconds: float = 1.0  # telemetry broadcast cadence; 0 disables the background ticker
+    silence_reprompt_seconds: float | None = None  # None follows the ticker's default
     token_rate_per_min: int = 10
     outbound_rate_per_min: int = 3
     end_delay_scale: float = 1.0  # multiplier on the pause before sending `end` after the final line
     extra: dict = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if self.silence_reprompt_seconds is None:
+            self.silence_reprompt_seconds = 0.0 if self.tick_seconds == 0.0 else 16.0
+
     @classmethod
     def from_env(cls) -> "Settings":
         env = os.environ.get
+        tick_seconds = _float("HELIOS_TICK_SECONDS", 1.0)
         return cls(
             db_path=env("HELIOS_DB_PATH", str(ROOT / "data" / "helios.db")),
             audio_dir=env("HELIOS_AUDIO_DIR", str(ROOT / "audio")),
@@ -82,7 +88,8 @@ class Settings:
             voice_capcom_en=env("TTS_VOICE_CAPCOM_EN", "en-US-Neural2-C"),
             voice_fr=env("TTS_VOICE_FR", "fr-FR-Neural2-A"),
             time_scale=_float("HELIOS_TIME_SCALE", 1.0),
-            tick_seconds=_float("HELIOS_TICK_SECONDS", 1.0),
+            tick_seconds=tick_seconds,
+            silence_reprompt_seconds=_float("HELIOS_SILENCE_REPROMPT_SEC", 0.0 if tick_seconds == 0.0 else 16.0),
             token_rate_per_min=int(_float("TOKEN_RATE_PER_MIN", 10)),
             outbound_rate_per_min=int(_float("OUTBOUND_RATE_PER_MIN", 3)),
             end_delay_scale=_float("HELIOS_END_DELAY_SCALE", 1.0),

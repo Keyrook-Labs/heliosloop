@@ -6,6 +6,7 @@ import type { Entry } from "../lib/types";
 interface Props {
   entries: Entry[];
   speech: SpeechState | null;
+  partialPrompt?: string;
   queued: string[];
   live: boolean;
   /** Cross-link selection and the lines it traces to. */
@@ -24,7 +25,7 @@ function markText({ role, cut, label }: Mark, code: string): string {
 }
 
 /** Ivory flight-strip log of the voice loop. Rolled-back (interrupted) tails print struck through. */
-export function FlightStrip({ entries, speech, queued, live, focus = null, marks = [], code = "", idle = "" }: Props) {
+export function FlightStrip({ entries, speech, partialPrompt = "", queued, live, focus = null, marks = [], code = "", idle = "" }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(false);
   const tail = entries.length ? entries[entries.length - 1] : null;
@@ -48,7 +49,7 @@ export function FlightStrip({ entries, speech, queued, live, focus = null, marks
   useEffect(() => {
     const el = ref.current;
     if (el && !pinned.current) el.scrollTop = el.scrollHeight;
-  }, [entries.length, tail?.text, tail?.rolled_back_tail, speech?.revealed, focus]);
+  }, [entries.length, tail?.text, tail?.rolled_back_tail, speech?.revealed, partialPrompt, focus]);
 
   // Locate the entry currently being spoken and any still queued (simulator only).
   let speakingId = -1;
@@ -72,6 +73,12 @@ export function FlightStrip({ entries, speech, queued, live, focus = null, marks
         <span>FLIGHT LOOP · TRANSCRIPT</span>
         <span className="panel-label-right mono">{entries.length} LINES</span>
       </header>
+      {partialPrompt && (
+        <div className="strip-partial mono" aria-label="Live Flight transmission">
+          <b>FLIGHT TX…</b>
+          <span>&quot;{partialPrompt}&quot;</span>
+        </div>
+      )}
       <div className="strip-rail">
         <div className="paper" ref={ref}>
           {entries.length === 0 && <p className="paper-empty">{idle || (live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or Watch Live Calls and dial in, to take the FLIGHT chair.")}</p>}

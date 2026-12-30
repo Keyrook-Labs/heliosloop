@@ -27,7 +27,7 @@ from .telemetry import VoiceLatencyTracker
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:
@@ -368,6 +368,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         craft = new_craft(row["state"].get("craft", {}).get("scenario", 1))
         state = {**row["state"], "craft": asdict(craft)}
         state.update(loop=1, claire_rattled=True, claire_lang="en-US", claire_contacts=0, learned=[], authz={}, wire=fresh_wire_stats())
+        state["consecutive_silence_reprompts"] = 0
+        state["voice_latency"] = {**(state.get("voice_latency") or {}), "silence_reprompts": 0}
         store.save_session(session_id, row["caller_id"], row["mode"], state, "active")
         store.add_event(session_id, "reset", {"wire_id": store.last_wire_id(session_id)})
         return {"ok": True, "live": False, "craft": craft.to_dict()}

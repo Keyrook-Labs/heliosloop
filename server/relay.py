@@ -36,6 +36,7 @@ from .audit import (
     redact_console,
     redact_entry,
     redact_heard,
+    redact_partial_prompt,
 )
 from .config import Settings
 from .crew import LOOPS, Segment, TurnPlan, loops_for
@@ -148,6 +149,9 @@ class FlightLoopSession:
         self.latency = VoiceLatencyTracker()
         self._last_error_recovery_at = -1e9
         self._consecutive_error_recoveries = 0
+        self._partial_active = False
+        self._consecutive_silence_reprompts = 0
+        self._silence_timer: asyncio.Task | None = None
         self._sensitive = configured_secrets(ctx.settings)
         self._held = ""  # digits at the end of a streamed reply, kept off the console until whole
         self._keyed = ""  # keypad digits since the last # or *
@@ -260,21 +264,34 @@ class FlightLoopSession:
     # -------------------------------------------------------------- dispatch
     async def handle(self, msg: dict[str, Any]) -> None:
         mtype = msg.get("type")
+        if mtype == "setup":
+            await self.on_setup(msg)
+            self._arm_silence_timer()
+            return
+        if not self.session_id:
+            return
+        if mtype == "prompt" and msg.get("last") is False:
+            if not self.ended:
+                self._cancel_silence_timer()
+                self._partial_active = True
+                safe = redact_partial_prompt(str(msg.get("voicePrompt") or ""), self._sensitive)
+                await self.broadcast({"type": "partial_prompt", "text": safe})
+            return
+        flight_input = mtype in ("prompt", "dtmf", "interrupt")
+        if flight_input or mtype == "hangup":
+            self._cancel_silence_timer()
+            await self._clear_partial()
+        if flight_input:
+            self._consecutive_silence_reprompts = 0
         if mtype == "dtmf":
             digit = str(msg.get("digit", ""))
             self._keyed = self._keyed + digit if digit in tuple("0123456789") else ""
         if mtype == "error" and "description" in msg:
             msg = {**msg, "description": re.sub(r"https?://\S+", "[redacted-url]", str(msg.get("description") or ""))}
-        if mtype != "setup":
-            await self._wire("in", msg)
-        if mtype == "setup":
-            await self.on_setup(msg)
-        elif not self.session_id:
-            return
-        elif mtype == "prompt":
-            if msg.get("last", True):
-                self._consecutive_error_recoveries = 0
-                self._spawn(self.on_prompt(msg.get("voicePrompt", ""), msg.get("lang", "")))
+        await self._wire("in", msg)
+        if mtype == "prompt":
+            self._consecutive_error_recoveries = 0
+            self._spawn(self.on_prompt(msg.get("voicePrompt", ""), msg.get("lang", "")))
         elif mtype == "dtmf":
             self._consecutive_error_recoveries = 0
             await self.on_dtmf(str(msg.get("digit", "")))
@@ -298,8 +315,109 @@ class FlightLoopSession:
                 self.latency.record_error_recovery()
                 self.persist()
                 self._spawn(self._recover_from_error(safe_desc))
-        elif mtype == "info":
-            pass
+        elif mtype == "info" and self.transport == "sim" and msg.get("event") == "silence_timeout":
+            if self._start_radio_check():
+                self._arm_silence_timer()
+        if flight_input:
+            self._arm_silence_timer()
+
+    async def _clear_partial(self) -> None:
+        if self._partial_active:
+            self._partial_active = False
+            await self.broadcast({"type": "partial_prompt", "text": ""})
+
+    def _cancel_silence_timer(self) -> None:
+        if self._silence_timer is not None:
+            self._silence_timer.cancel()
+            self._silence_timer = None
+
+    def _can_radio_check(self) -> bool:
+        return (
+            bool(self.session_id)
+            and not self.ended
+            and self.craft.outcome == "active"
+            and not self._partial_active
+            and self._consecutive_silence_reprompts < 2
+        )
+
+    def _arm_silence_timer(self) -> None:
+        self._cancel_silence_timer()
+        seconds = self.ctx.settings.silence_reprompt_seconds or 0.0
+        if seconds > 0.0 and self._can_radio_check():
+            self._silence_timer = asyncio.create_task(self._watch_silence(seconds))
+
+    async def _watch_silence(self, seconds: float) -> None:
+        while self._can_radio_check():
+            turn = self._turn
+            if turn is not None and not turn.done():
+                await asyncio.wait({turn})
+                continue
+            await asyncio.sleep(seconds)
+            if turn is self._turn:
+                self._start_radio_check()
+
+    def _start_radio_check(self) -> bool:
+        if not self._can_radio_check() or (self._turn is not None and not self._turn.done()):
+            return False
+        self._consecutive_silence_reprompts += 1
+        self.latency.record_silence_reprompt()
+        self.persist()
+        self._spawn(self.idle_reprompt())
+        return True
+
+    async def idle_reprompt(self) -> None:
+        loop, craft = self.loop, self.craft
+        lang = self.claire_lang if loop == 3 else "en-US"
+        if loop == 1 and isinstance(craft, RcsSpacecraft):
+            if craft.aux_bank:
+                order = "Aux bank is damping the roll."
+            elif craft.manifold_c_isolated:
+                order = "Manifold Charlie isolated. Standing by for 3741, aux bank transfer."
+            else:
+                order = "Quad Charlie is still firing. Cut in and order us to isolate Manifold Charlie."
+            line = f"Flight, GNC. Radio check. Roll rate {craft.roll_rate:.1f} degrees per second. {order}"
+        elif loop == 1:
+            if not craft.cryo_isolated:
+                order = "Cryo Two is still venting. Standing by for 2102 to isolate."
+                if not craft.bus_shed:
+                    order += " Then 2508 to shed Bus B."
+            elif not craft.bus_shed:
+                order = "Cryo Two is isolated. Standing by for 2508 to shed Bus B."
+            elif craft.capcom_go:
+                order = "Cryo Two isolated, Bus B load shed. Claire is go. FIDO has the TEI loop."
+            else:
+                order = "Cryo Two isolated, Bus B load shed. Check with Claire on cabin CO2."
+            line = f"Flight, EECOM. Radio check. O2 reserve {craft.o2:.1f} percent, Bus B {craft.bus_b:.1f} volts. {order}"
+        elif loop == 2:
+            if isinstance(craft, RcsSpacecraft):
+                order = "Watching the roll decay on the aux bank." if craft.aux_bank else "Standing by for Manifold Charlie isolated and 3741, aux bank transfer."
+            elif not burn_ready(craft):
+                order = "TEI interlocks are open. Hold 3742 pending a green board and snapshot readback."
+            elif (snap := self.authz.snapshot) is None or snap.stale_reason(craft):
+                order = "TEI interlocks are green. Call for a fresh burn snapshot before 3742."
+            elif self.authz.readback:
+                key = "Co-pilot has the keypad" if self.authz.second_required else "Keypad is yours"
+                order = f"Copy TEI snapshot {snap.number} read back. {key} for 3742, then pound."
+            else:
+                order = f"Read back TEI burn snapshot {snap.number}. Standing by for 3742, then pound."
+            line = f"Flight, FIDO. Radio check. {order}"
+        elif loop == 3 and lang == "fr-FR":
+            if isinstance(craft, RcsSpacecraft):
+                cabin = f"Le roulis est à {craft.roll_rate:.1f} degrés par seconde."
+            else:
+                cabin = "Le CO2 monte toujours en cabine." if craft.co2_rate > 0 else "L'épurateur fait baisser le CO2 en cabine."
+            line = f"Flight, ici Claire—vous m'entendez ? {cabin}"
+        elif loop == 3:
+            if isinstance(craft, RcsSpacecraft):
+                cabin = f"We show {craft.roll_rate:.1f} degrees per second of roll up here."
+            else:
+                cabin = "Cabin CO2 is still climbing." if craft.co2_rate > 0 else "The cabin scrubber is on line."
+            line = f"Flight, this is Claire. Do you read me? {cabin}"
+        else:
+            line = "AGC-71. Key the four-digit VERB NOUN, then pound for PRO. From a clear register, press star, then one through three for voice."
+        await self.play("comm_beep.wav")
+        await self.say([Segment(line, lang)], loop)
+        await self.send_state()
 
     async def _recover_from_error(self, reason: str) -> None:
         loop = self.loop or 1
@@ -407,6 +525,7 @@ class FlightLoopSession:
         self.dsky = fresh_dsky(self.craft.scenario)
         self.wire_stats = {**fresh_wire_stats(), **st.get("wire", {})}
         self.latency = VoiceLatencyTracker(st.get("voice_latency"))
+        self._consecutive_silence_reprompts = st.get("consecutive_silence_reprompts", 0)
         self.loop = st.get("loop", 1)
         self.claire_rattled = st.get("claire_rattled", True)
         self.claire_lang = st.get("claire_lang", "en-US")
@@ -430,6 +549,7 @@ class FlightLoopSession:
             "authz": self.authz.to_dict(),
             "wire": dict(self.wire_stats),
             "voice_latency": self.latency.to_dict(),
+            "consecutive_silence_reprompts": self._consecutive_silence_reprompts,
         }
 
     def persist(self) -> None:
@@ -634,6 +754,7 @@ class FlightLoopSession:
         self._commit_outcome()
         if self._end_task:
             return
+        self._cancel_silence_timer()
         if self._turn and self._turn is not asyncio.current_task():
             self._turn.cancel()  # a caution callout yields to the end of the mission
         self._cut_short.clear()
@@ -655,8 +776,9 @@ class FlightLoopSession:
             await asyncio.wait({self._closing})  # returns whether it finished or was cut off
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._cut_short.wait(), delay)  # let the words play out
-        await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": self.craft.outcome, "debrief": debrief})})
         self.ended = True
+        await self._clear_partial()
+        await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": self.craft.outcome, "debrief": debrief})})
         await self.send_state()
 
     # ---------------------------------------------------------------- loops
@@ -1085,10 +1207,15 @@ class FlightLoopSession:
 
     # ---------------------------------------------------------------- reset
     async def reset(self) -> None:
-        for task in (self._turn, self._closing, self._end_task):
-            if task and not task.done():
-                task.cancel()
+        self._cancel_silence_timer()
+        await self._clear_partial()
+        pending = [task for task in (self._turn, self._closing, self._end_task) if task and not task.done()]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         self._committed, self._closing, self._end_task = False, None, None
+        self._consecutive_silence_reprompts = 0
+        self.latency.silence_reprompts = 0
         self.craft = new_craft(self.craft.scenario)
         self.loop, self.prev_loop = 1, 1
         self.claire_rattled, self.claire_lang, self.claire_contacts = True, "en-US", 0
@@ -1110,8 +1237,11 @@ class FlightLoopSession:
         await self.send_snapshot()
 
         self._spawn(self._open_crisis())
+        self._arm_silence_timer()
 
     def stop(self) -> None:
+        self._cancel_silence_timer()
+        self._partial_active = False
         for t in (self._turn, self._closing, self._ticker, self._end_task):
             if t and not t.done():
                 t.cancel()

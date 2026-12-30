@@ -15,6 +15,8 @@ interface Props {
   exportStatus?: AuditStatus | null;
   onSimulateGlitch?: () => void;
   canGlitch?: boolean;
+  onRadioCheck?: () => void;
+  canRadioCheck?: boolean;
 }
 
 function summarize(f: WireRecord["frame"]): string {
@@ -70,6 +72,7 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
       <div className="tm tm-waterfall" data-tm="waterfall" title="Voice link turn-taking and barge-in cutover waterfall">
         <span className="tm-label">
           VOICE LINK WATERFALL{(t.errorRecoveries ?? 0) > 0 ? ` · ${t.errorRecoveries} RECOVERED` : ""}
+          {t.silenceReprompts > 0 ? ` · ${t.silenceReprompts} CHK` : ""}
         </span>
         <div className="wf-bars mono">
           <span className="wf-row">
@@ -94,7 +97,7 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
 }
 
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false }: Props) {
+export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false, onRadioCheck, canRadioCheck = false }: Props) {
   if (!open) return null;
   const rows = wire.slice(-120).reverse();
   return (
@@ -112,6 +115,18 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
               title="Send a ConversationRelay error frame to test S-band voice recovery"
             >
               LINE GLITCH
+            </button>
+          )}
+          {onRadioCheck && (
+            <button
+              type="button"
+              id="sim-silence-nudge"
+              className="btn btn-flat"
+              onClick={onRadioCheck}
+              disabled={!canRadioCheck}
+              title="Drill a silence timeout on the active flight loop"
+            >
+              RADIO CHECK
             </button>
           )}
           {onDemo && (

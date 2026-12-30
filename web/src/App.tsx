@@ -66,6 +66,7 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("idle");
   const [link, setLink] = useState<LinkStatus>("idle");
   const [speech, setSpeech] = useState<SpeechState | null>(null);
+  const [partialPrompt, setPartialPrompt] = useState("");
   const [queued, setQueued] = useState<string[]>([]);
   const [osVoiceOn, setOsVoiceOn] = useState(false);
   const [inspector, setInspector] = useState(false);
@@ -161,6 +162,7 @@ export default function App() {
           if (!call) return;
           const id = call.session.id;
           followRef.current = id;
+          setPartialPrompt("");
           setCallOver(false);
           dispatch({ type: "state", ...call });
           // Joining mid-call: fetch what was already said on the loop.
@@ -177,9 +179,17 @@ export default function App() {
           setCallOver(false);
         }
         if (sid !== followRef.current) return;
-        if (msg.type === "hangup") return setCallOver(true);
+        if (msg.type === "hangup") {
+          setPartialPrompt("");
+          return setCallOver(true);
+        }
         if (msg.type === "wire") scope.pushFrame((msg as { frame: { type: string } }).frame, performance.now());
       }
+      if (msg.type === "partial_prompt") {
+        setPartialPrompt(typeof msg.text === "string" ? msg.text : "");
+        return;
+      }
+      if (msg.type === "snapshot" || msg.type === "hangup") setPartialPrompt("");
       dispatch(msg);
     },
     [scope, consoleKey],
@@ -192,6 +202,7 @@ export default function App() {
     feedRef.current = null;
     recogRef.current?.stop();
     setSpeech(null);
+    setPartialPrompt("");
     setQueued([]);
     setDemo((d) => (d === DEMO_COMPLETE_CUE ? "" : d)); // the cue belongs to the loop being closed
   }, []);
@@ -213,10 +224,14 @@ export default function App() {
         onSpeech: setSpeech,
         onReveal: (chunk) => scope.pushText(chunk, "agent", performance.now()),
         onCue: () => scope.pushTone("cue", performance.now(), 600),
-        onStatus: (s) => setLink(s),
+        onStatus: (s) => {
+          setLink(s);
+          if (s === "closed") setPartialPrompt("");
+        },
         onEnd: () => {
           endedRef.current = relay;
           setNotice(END_FRAME_NOTICE);
+          setPartialPrompt("");
         },
         onQueue: setQueued,
       },
@@ -227,6 +242,7 @@ export default function App() {
     relayRef.current = relay;
     let started = false;
     const feed = new ConsoleFeed(`${wsBase()}/ws/console/${sid}`, "", onConsole, (s) => {
+      if (s === "closed" || s === "denied") setPartialPrompt("");
       if (s === "live" && !started) {
         started = true;
         relay.connect();
@@ -254,7 +270,10 @@ export default function App() {
     followRef.current = "";
     setCallOver(false);
     dispatch({ type: "reset_local" });
-    const feed = new ConsoleFeed(`${wsBase()}/ws/console/live`, consoleKey, onConsole, (s) => setLink(s));
+    const feed = new ConsoleFeed(`${wsBase()}/ws/console/live`, consoleKey, onConsole, (s) => {
+      setLink(s);
+      if (s === "closed" || s === "denied") setPartialPrompt("");
+    });
     feedRef.current = feed;
     feed.connect();
   }, [closeAll, consoleKey, onConsole, stopWatching]);
@@ -367,6 +386,7 @@ export default function App() {
   const resetMission = useCallback(async () => {
     const id = csRef.current.view?.session.id;
     relayRef.current?.silence();
+    setPartialPrompt("");
     setFocus(null);
     setDemo((d) => (d === DEMO_COMPLETE_CUE ? "" : d));
     if (!id) {
@@ -889,7 +909,7 @@ export default function App() {
             awaitingCall={awaitingCall && !view ? (health?.twilio.phone_number ?? "") : null}
           />
           <div className="lower">
-            <FlightStrip entries={cs.entries} speech={speech} queued={queued} live={mode !== "idle"} focus={focus} marks={marks} code={xlink?.code} idle={awaitingCall && !view ? LISTENING_LEGEND : ""} />
+            <FlightStrip entries={cs.entries} speech={speech} partialPrompt={partialPrompt} queued={queued} live={mode !== "idle"} focus={focus} marks={marks} code={xlink?.code} idle={awaitingCall && !view ? LISTENING_LEGEND : ""} />
             <ProcedureLedger
               craft={craft}
               learned={view?.learned ?? []}
@@ -915,6 +935,8 @@ export default function App() {
               relayRef.current?.interrupt();
               relayRef.current?.sendError("Simulated S-band downlink dropout", 64101);
             }}
+            canRadioCheck={mode === "sim" && link === "live" && craft.outcome === "active"}
+            onRadioCheck={() => relayRef.current?.sendSilenceTimeout()}
           />
         </div>
       </main>
