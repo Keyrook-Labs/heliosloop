@@ -1,6 +1,8 @@
 # HELIOS LOOP
 
-**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon.
+**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.5.2` · `750/750` automated tests PASS: `392` pytest + `358` Vitest).
+
+![HELIOS LOOP v2.5.2 MOCR Console & Protocol Inspector verifying canonical SHA-256 mission audit export client-side via WebCrypto (SHA-256 … ✓) at 1280×800](docs/screenshot-audit-seal-v25.png)
 
 ![Crisis: EECOM cut off mid-callout, O2 venting, step 01 cross-linked to its CRT tile, EECOM's readback and the DSKY](docs/screenshot-crisis.png)
 
@@ -17,6 +19,10 @@
 ![The same mission in a 1024 px side-by-side window: nothing clipped, the procedure ledger still on screen](docs/screenshot-side-by-side.png)
 
 ![HELIOS LOOP Protocol Inspector after triggering LINE GLITCH: inbound ConversationRelay error frame redacted, EECOM S-band static recovery spoken with DSKY fallback, and waterfall showing RECOVERED count](docs/screenshot-glitch-recovery.png)
+
+## New in v2.5.2
+
+- **Client-Side WebCrypto `SHA-256` Self-Verifying Mission Audit & Multi-Provider LLM Parity (`anthropic` / `openai` / `gemini-2.5-flash` / `LLM_PROVIDER=auto`).** Every `heliosloop.audit/v1` export carries a canonical SHA-256 digest (`integrity.canonicalSha256`) independently re-verified in the browser via `crypto.subtle.digest("SHA-256")` (`auditSeal.ts`), printing `SHA-256 <8hex>… ✓` (or `SEAL MISMATCH` on 1-byte tamper) right in the Protocol Inspector. Deterministic TEI interlock (`3742`) and two-person snapshot authorization guards resist adversarial voice prompt-injection strings (`tests/test_audit_integrity.py`).
 
 ## New in v2.2
 
