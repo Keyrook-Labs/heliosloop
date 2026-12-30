@@ -56,6 +56,20 @@ describe("audit export outcome", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith(NAME, BODY);
   });
 
+  it("surfaces the truncated SHA-256 seal when integrity metadata is present", async () => {
+    const sha = "f0e1d2c3" + "9".repeat(56);
+    const sealed = JSON.stringify({
+      schema: AUDIT_SCHEMA,
+      wire: { frames: [{ seq: 1 }] },
+      integrity: { algorithm: "SHA-256", canonicalSha256: sha },
+    });
+    const save = vi.fn();
+    expect(await exportWireLog("SIM-0123456789ab", "", reply(200, sealed), save)).toEqual({
+      tone: "ok",
+      text: `EXPORTED ${NAME} · 1 FRAMES · SHA-256 f0e1d2c3…`,
+    });
+  });
+
   it.each([
     [401, "CONSOLE KEY REQUIRED · RELOAD WITH ?key="],
     [403, "CONSOLE KEY REJECTED"],

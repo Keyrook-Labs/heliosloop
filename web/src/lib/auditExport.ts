@@ -14,6 +14,7 @@ export interface AuditFile {
   filename: string;
   body: string;
   frames: number;
+  sha256?: string;
 }
 
 const REFUSALS: Record<number, string> = {
@@ -41,7 +42,7 @@ export async function fetchAudit(sessionId: string, key: string, fetcher: typeof
   }
   if (!res.ok) throw new Error(REFUSALS[res.status] ?? `EXPORT FAILED (HTTP ${res.status})`);
   const body = await res.text();
-  let doc: { schema?: string; wire?: { frames?: unknown } } | null = null;
+  let doc: { schema?: string; wire?: { frames?: unknown }; integrity?: { canonicalSha256?: unknown } } | null = null;
   try {
     doc = JSON.parse(body);
   } catch {
@@ -49,7 +50,14 @@ export async function fetchAudit(sessionId: string, key: string, fetcher: typeof
   }
   const frames = doc?.wire?.frames;
   if (doc?.schema !== AUDIT_SCHEMA || !Array.isArray(frames)) throw new Error("EXPORT FAILED · NOT AN AUDIT LOG");
-  return { filename: auditFilename(res.headers.get("content-disposition"), sessionId), body, frames: frames.length };
+  const rawSha = doc?.integrity?.canonicalSha256;
+  const sha256 = typeof rawSha === "string" && /^[0-9a-f]{64}$/i.test(rawSha) ? rawSha : undefined;
+  return {
+    filename: auditFilename(res.headers.get("content-disposition"), sessionId),
+    body,
+    frames: frames.length,
+    ...(sha256 ? { sha256 } : {}),
+  };
 }
 
 export function saveFile(
@@ -75,7 +83,8 @@ export async function exportWireLog(sessionId: string, key: string, fetcher: typ
   try {
     const file = await fetchAudit(sessionId, key, fetcher);
     save(file.filename, file.body);
-    return { tone: "ok", text: `EXPORTED ${file.filename} · ${file.frames} FRAMES` };
+    const seal = file.sha256 ? ` · SHA-256 ${file.sha256.slice(0, 8)}…` : "";
+    return { tone: "ok", text: `EXPORTED ${file.filename} · ${file.frames} FRAMES${seal}` };
   } catch (e) {
     return { tone: "error", text: (e as Error).message };
   }
