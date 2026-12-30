@@ -13,6 +13,8 @@ interface Props {
   /** Absent until there is a session to export. */
   onExport?: () => void;
   exportStatus?: AuditStatus | null;
+  onSimulateGlitch?: () => void;
+  canGlitch?: boolean;
 }
 
 function summarize(f: WireRecord["frame"]): string {
@@ -66,7 +68,9 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
       />
       <Readout name="hmac" label="TWILIO SIGNATURE" value={hmac.label} title={hmac.title} className={`tm-hmac tone-${hmac.tone}`} />
       <div className="tm tm-waterfall" data-tm="waterfall" title="Voice link turn-taking and barge-in cutover waterfall">
-        <span className="tm-label">VOICE LINK WATERFALL</span>
+        <span className="tm-label">
+          VOICE LINK WATERFALL{(t.errorRecoveries ?? 0) > 0 ? ` · ${t.errorRecoveries} RECOVERED` : ""}
+        </span>
         <div className="wf-bars mono">
           <span className="wf-row">
             <em>TTFT</em>
@@ -90,14 +94,26 @@ function TelemetryStrip({ t, hmac }: { t: RelayTelemetry; hmac: HmacBadge }) {
 }
 
 /** ConversationRelay wire log: every frame Twilio (or the simulator) sent and every frame we sent back. */
-export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null }: Props) {
+export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo, demoRunning = false, onExport, exportStatus = null, onSimulateGlitch, canGlitch = false }: Props) {
   if (!open) return null;
   const rows = wire.slice(-120).reverse();
   return (
     <aside className="inspector" aria-label="Protocol inspector">
       <header className="inspector-head">
-        <span>PROTOCOL INSPECTOR · CONVERSATIONRELAY</span>
+        <span>PROTOCOL · RELAY</span>
         <span className="inspector-actions">
+          {onSimulateGlitch && (
+            <button
+              type="button"
+              id="sim-line-glitch"
+              className="btn btn-flat"
+              onClick={onSimulateGlitch}
+              disabled={!canGlitch}
+              title="Send a ConversationRelay error frame to test S-band voice recovery"
+            >
+              LINE GLITCH
+            </button>
+          )}
           {onDemo && (
             <button type="button" className={`btn btn-flat btn-demo ${demoRunning ? "on" : ""}`} onClick={onDemo} title="Auto-play the full rescue over the live WebSocket">
               {demoRunning ? "Stop demo" : "Demo rescue ▶"}

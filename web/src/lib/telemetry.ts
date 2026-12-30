@@ -27,6 +27,7 @@ export interface RelayTelemetry {
   dtmfKeys: number;
   dskyCommands: number;
   dskyRejected: number;
+  errorRecoveries?: number;
 }
 
 export const emptyTelemetry: Readonly<RelayTelemetry> = {
@@ -51,6 +52,7 @@ export const emptyTelemetry: Readonly<RelayTelemetry> = {
   dtmfKeys: 0,
   dskyCommands: 0,
   dskyRejected: 0,
+  errorRecoveries: 0,
 };
 
 function appendBounded(list: number[], v: number, max = 256): number[] {
@@ -80,6 +82,8 @@ function stepWire(t: RelayTelemetry, dir: unknown, frame: Msg, ts: number): Rela
         return { ...t, promptTs: null, turnStartTs: null, cutPending: true };
       case "dtmf":
         return { ...t, dtmfKeys: t.dtmfKeys + 1 };
+      case "error":
+        return { ...t, errorRecoveries: (t.errorRecoveries ?? 0) + 1 };
       default:
         return t;
     }

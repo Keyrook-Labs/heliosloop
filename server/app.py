@@ -27,7 +27,7 @@ from .telemetry import VoiceLatencyTracker
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 
 
 def _client_ip(request: Request | WebSocket) -> str:

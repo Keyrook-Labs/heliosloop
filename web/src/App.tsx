@@ -910,6 +910,11 @@ export default function App() {
             demoRunning={demoRunning}
             onExport={sessionId ? () => void exportAudit() : undefined}
             exportStatus={audit?.session === sessionId ? audit : null}
+            canGlitch={mode === "sim" && Boolean(relayRef.current)}
+            onSimulateGlitch={() => {
+              relayRef.current?.interrupt();
+              relayRef.current?.sendError("Simulated S-band downlink dropout", 64101);
+            }}
           />
         </div>
       </main>

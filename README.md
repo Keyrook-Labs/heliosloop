@@ -14,6 +14,13 @@
 
 ![The same mission in a 1024 px side-by-side window: nothing clipped, the procedure ledger still on screen](docs/screenshot-side-by-side.png)
 
+![HELIOS LOOP Protocol Inspector after triggering LINE GLITCH: inbound ConversationRelay error frame redacted, EECOM S-band static recovery spoken with DSKY fallback, and waterfall showing RECOVERED count](docs/screenshot-glitch-recovery.png)
+
+## New in v2.0
+
+- **Graceful S-Band ConversationRelay Error-Frame Recovery & `LINE GLITCH` Drill.** Inbound Twilio ConversationRelay `{"type": "error"}` frames are sanitized via `server/audit.py` redaction + URL stripping before logging or broadcast, and immediately trigger an active-loop in-character static recovery (EECOM, FIDO, Cmdr. Claire Laurent in `en-US` or `fr-FR`, or AGC-71 DSKY keypad fallback) preceded by `comm_beep.wav`, protected by a 3-second anti-storm cooldown (max 3 consecutive recoveries). Recovery counts flow into `server/telemetry.py`, the Protocol Inspector waterfall (`· N RECOVERED`), and `heliosloop.audit/v1` exports, with a 1-click **LINE GLITCH** drill (`#sim-line-glitch`) inside the Protocol Inspector.
+- **Version 2.0.0** on the server and the web package (`374` pytest + `355` Vitest = `729` tests passing).
+
 ## New in v1.9
 
 - **Voice Link Latency & Barge-In Cutover Telemetry.** `server/telemetry.py` tracks per-turn TTFT, full turn duration, and barge-in cutover latency (interrupt receipt through task cancellation and heard-only transcript rollback completion) with deterministic `p50`/`p95` summaries across live sessions, the MOCR Protocol Inspector waterfall, A4 Flight Debrief wire summaries, and redacted `heliosloop.audit/v1` exports.

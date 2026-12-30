@@ -116,6 +116,10 @@ export class SimRelay {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
   }
 
+  sendError(description = "Simulated S-band downlink dropout", code = 64101): void {
+    this.sendFrame({ type: "error", description, code });
+  }
+
   prompt(text: string, lang = this.lang): void {
     const t = text.trim();
     if (!t) return;

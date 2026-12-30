@@ -38,6 +38,7 @@ def empty_latency_summary() -> dict[str, Any]:
         "ttft": _metric_summary([]),
         "turn": _metric_summary([]),
         "barge_in_cutover": _metric_summary([]),
+        "error_recoveries": 0,
     }
 
 
@@ -49,6 +50,7 @@ class VoiceLatencyTracker:
         self.ttft_ms: list[float] = self._clean(raw.get("ttft_ms"))
         self.turn_ms: list[float] = self._clean(raw.get("turn_ms"))
         self.barge_in_cutover_ms: list[float] = self._clean(raw.get("barge_in_cutover_ms"))
+        self.error_recoveries: int = max(0, int(raw.get("error_recoveries", 0) or 0))
 
     @staticmethod
     def _clean(items: Any) -> list[float]:
@@ -80,16 +82,22 @@ class VoiceLatencyTracker:
     def record_barge_in_cutover(self, ms: float) -> float:
         return self._push(self.barge_in_cutover_ms, ms)
 
+    def record_error_recovery(self) -> int:
+        self.error_recoveries += 1
+        return self.error_recoveries
+
     def summary(self) -> dict[str, Any]:
         return {
             "ttft": _metric_summary(self.ttft_ms),
             "turn": _metric_summary(self.turn_ms),
             "barge_in_cutover": _metric_summary(self.barge_in_cutover_ms),
+            "error_recoveries": self.error_recoveries,
         }
 
-    def to_dict(self) -> dict[str, list[float]]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ttft_ms": list(self.ttft_ms),
             "turn_ms": list(self.turn_ms),
             "barge_in_cutover_ms": list(self.barge_in_cutover_ms),
+            "error_recoveries": self.error_recoveries,
         }

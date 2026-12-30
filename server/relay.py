@@ -146,6 +146,8 @@ class FlightLoopSession:
         self.dsky = fresh_dsky(1)
         self.wire_stats = fresh_wire_stats()
         self.latency = VoiceLatencyTracker()
+        self._last_error_recovery_at = -1e9
+        self._consecutive_error_recoveries = 0
         self._sensitive = configured_secrets(ctx.settings)
         self._held = ""  # digits at the end of a streamed reply, kept off the console until whole
         self._keyed = ""  # keypad digits since the last # or *
@@ -261,6 +263,8 @@ class FlightLoopSession:
         if mtype == "dtmf":
             digit = str(msg.get("digit", ""))
             self._keyed = self._keyed + digit if digit in tuple("0123456789") else ""
+        if mtype == "error" and "description" in msg:
+            msg = {**msg, "description": re.sub(r"https?://\S+", "[redacted-url]", str(msg.get("description") or ""))}
         if mtype != "setup":
             await self._wire("in", msg)
         if mtype == "setup":
@@ -269,22 +273,61 @@ class FlightLoopSession:
             return
         elif mtype == "prompt":
             if msg.get("last", True):
+                self._consecutive_error_recoveries = 0
                 self._spawn(self.on_prompt(msg.get("voicePrompt", ""), msg.get("lang", "")))
         elif mtype == "dtmf":
+            self._consecutive_error_recoveries = 0
             await self.on_dtmf(str(msg.get("digit", "")))
         elif mtype == "interrupt":
             await self.on_interrupt(msg.get("utteranceUntilInterrupt", ""), int(msg.get("durationUntilInterruptMs", 0) or 0))
         elif mtype == "error":
-            log.warning("relay error on %s: %s", self.session_id, msg.get("description"))
-            self.ctx.store.add_event(self.session_id, "error", msg)
-            await self.broadcast({"type": "relay_error", "description": msg.get("description", "")})
+            safe_desc = str(redact({"description": str(msg.get("description") or "S-band link glitch")}, self._sensitive)["description"])[:120]
+            log.warning("relay error on %s: %s", self.session_id, safe_desc)
+            self.ctx.store.add_event(self.session_id, "error", {"code": msg.get("code"), "description": safe_desc})
+            await self.broadcast({"type": "relay_error", "description": safe_desc})
+            now_mono = time.monotonic()
+            can_recover = (
+                not self.ended
+                and self.craft.outcome == "active"
+                and (now_mono - self._last_error_recovery_at) >= 3.0
+                and self._consecutive_error_recoveries < 3
+            )
+            if can_recover:
+                self._last_error_recovery_at = now_mono
+                self._consecutive_error_recoveries += 1
+                self.latency.record_error_recovery()
+                self.persist()
+                self._spawn(self._recover_from_error(safe_desc))
         elif mtype == "info":
             pass
+
+    async def _recover_from_error(self, reason: str) -> None:
+        loop = self.loop or 1
+        lang = self.claire_lang if loop == 3 else "en-US"
+        if loop == 3 and lang == "fr-FR":
+            line = "Flight, c'est Claire—ça a coupé sur la boucle ! Répétez, s'il vous plaît."
+        elif loop == 3:
+            line = "Flight, this is Claire—you broke up on the loop! Say again, please."
+        elif loop == 2:
+            line = "Flight, FIDO—lost your last transmission in the S-band noise. Say again, or key 3-7-4-2 pound when burn interlocks are green."
+        elif loop == 4:
+            line = "AGC downlink static. Key your four-digit DSKY command followed by pound, or press star to clear."
+        else:
+            line = "Flight, EECOM—S-band static on the downlink. Say again, or key your DSKY command directly on the keypad."
+        await self.play("comm_beep.wav")
+        await self.say([Segment(line, lang)], loop)
+        await self.send_state()
 
     def _spawn(self, coro: Awaitable[None]) -> None:
         if self._turn and not self._turn.done():
             self._turn.cancel()
-        self._turn = asyncio.create_task(self._guard(coro))
+        task = asyncio.create_task(self._guard(coro))
+        task.add_done_callback(
+            lambda _t, c=coro: c.close()
+            if hasattr(c, "close") and getattr(c, "cr_frame", None) is not None and not getattr(c, "cr_running", False)
+            else None
+        )
+        self._turn = task
 
     async def _guard(self, coro: Awaitable[None]) -> None:
         try:
