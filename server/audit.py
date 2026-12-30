@@ -11,6 +11,8 @@ frames.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 import unicodedata
@@ -501,7 +503,29 @@ def build_audit(
     # The server builds this line from keypad events, with numbers keyed there already hidden
     # (server/debrief.py); read as text, a run of loop keys would look like a phone number.
     out["dsky"]["keystrokes"] = debrief["dtmf"]
-    return out
+    return seal_audit(out)
+
+
+def _canonical_audit_bytes(document: dict[str, Any]) -> bytes:
+    payload = {k: v for k, v in document.items() if k != "integrity"}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def seal_audit(document: dict[str, Any]) -> dict[str, Any]:
+    """Attach a canonical SHA-256 tamper-evident integrity digest to a redacted mission audit."""
+    digest = hashlib.sha256(_canonical_audit_bytes(document)).hexdigest()
+    return {**document, "integrity": {"algorithm": "SHA-256", "canonicalSha256": digest}}
+
+
+def verify_audit_integrity(document: dict[str, Any]) -> bool:
+    """Return True iff the mission audit matches its canonical SHA-256 digest."""
+    integrity = document.get("integrity")
+    if not isinstance(integrity, dict) or integrity.get("algorithm") != "SHA-256":
+        return False
+    expected = integrity.get("canonicalSha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        return False
+    return hashlib.sha256(_canonical_audit_bytes(document)).hexdigest() == expected
 
 
 def audit_filename(scenario: int, session_id: str) -> str:
