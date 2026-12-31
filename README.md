@@ -1,18 +1,22 @@
 # HELIOS LOOP
 
-**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.5.2` · `750/750` automated tests PASS: `392` pytest + `358` Vitest).
+**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.6.0` · `750/750` automated tests PASS: `392` pytest + `358` Vitest).
 
-![HELIOS LOOP v2.5.2 MOCR Console & Protocol Inspector verifying canonical SHA-256 mission audit export client-side via WebCrypto (SHA-256 … ✓) at 1280×800](docs/screenshot-audit-seal-v25.png)
+## Visual Showcase
 
-![Crisis: EECOM cut off mid-callout, O2 venting, step 01 cross-linked to its CRT tile, EECOM's readback and the DSKY](docs/screenshot-crisis.png)
+| 1971 Houston MOCR Crisis Console & AGC-71 DSKY | Protocol Inspector · Preflight & Offline `Verify Seal` |
+| :---: | :---: |
+| ![Crisis: EECOM cut off mid-callout, O2 venting, step 01 cross-linked to its CRT tile, EECOM's readback and the DSKY](docs/screenshot-crisis.png) | ![HELIOS LOOP Protocol Inspector verifying canonical SHA-256 mission audit export client-side via WebCrypto alongside offline Verify Seal](docs/screenshot-audit-seal-v25.png) |
+| 4 interruptible bilingual EN/FR NPC flight loops, phosphor CRT telemetry, live barge-in rollback, and authentic AGC-71 DSKY DTMF keypad (`2102`/`2508`/`3742`). | Live `/api/preflight` checks, Line Glitch/Radio Check/Caption drills, redacted audit export, and **offline WebCrypto `Verify Seal`** tamper detector. |
+
+| Scenario 02 Attitude Crisis (GNC / FIDO / CAPCOM) | Printable A4 Flight Director Debrief |
+| :---: | :---: |
+| ![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held near 7.2°/s on the FDAI](docs/screenshot-scenario2.png) | ![Flight Director debrief for a Scenario 02 rescue with telemetry margins, checklist, wire counts and Print A4](docs/screenshot-debrief.png) |
+| Second complete crisis scenario with FDAI roll gauge, crew interruption arbitration, and V37 N41 auxiliary RCS cutover. | Recovery grade stamp, initial/final telemetry margins, Two-Person Authorization seal, Export `.md`, and 1-page A4 print. |
 
 ![HELIOS LOOP 1971 MOCR Twilio ConversationRelay architecture: 4 interruptible bilingual NPC loops, AGC-71 DSKY DTMF, lunar physics core, Two-Person Co-Pilot Pad, and Protocol Inspector](docs/architecture-diagram.png)
 
 ![Rescue: TEI burn executed, CREW SAFE · SPLASHDOWN NOMINAL, and the handset caption bar reading DEMO COMPLETE · OPEN DEBRIEF OR INSPECTOR](docs/screenshot-console.png)
-
-![Scenario 02 crisis: GNC and FIDO cut off mid-argument, Manifold C isolated, roll held near 7.2°/s on the FDAI, GNC reading back V37 N41 and the DSKY prompting for it](docs/screenshot-scenario2.png)
-
-![Flight Director debrief for a Scenario 02 rescue: recovery grade, initial and final telemetry margins, checklist with V37 N41, chronological audit and ConversationRelay wire counts, with Export Debrief (.md), Print A4 and Copy Mission Log](docs/screenshot-debrief.png)
 
 ![Two-person control: FIDO's telemetry snapshot read back by voice, the TEI burn awaiting the co-pilot's keypad](docs/screenshot-two-person.png)
 

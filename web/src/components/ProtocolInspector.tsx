@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type { AuditStatus } from "../lib/auditExport";
+import { formatSealCheckMessage, verifyAuditSeal } from "../lib/auditSeal";
 import { formatMs, percentileMs, type HmacBadge, type RelayTelemetry } from "../lib/telemetry";
 import type { WireRecord } from "../lib/types";
 
@@ -121,6 +122,28 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
   const [preflight, setPreflight] = useState<HeliosPreflight | null>(initialPreflight);
   const [preflightBusy, setPreflightBusy] = useState(false);
   const [hideTokens, setHideTokens] = useState(initialHideTokens);
+  const [verifyStatus, setVerifyStatus] = useState<AuditStatus | null>(null);
+  const verifyRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (exportStatus) setVerifyStatus(null);
+  }, [exportStatus]);
+
+  const onVerifyFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setVerifyStatus({ tone: "busy", text: "VERIFYING SHA-256 SEAL…" });
+    try {
+      const seal = await verifyAuditSeal(await file.text());
+      setVerifyStatus({
+        tone: seal.status === "verified" ? "ok" : "error",
+        text: formatSealCheckMessage(file.name, seal),
+      });
+    } catch (err) {
+      setVerifyStatus({ tone: "error", text: `VERIFY FAILED · ${String(err)}` });
+    }
+  };
 
   const loadPreflight = useCallback(async () => {
     setPreflightBusy(true);
@@ -257,12 +280,27 @@ export function ProtocolInspector({ open, wire, telemetry, hmac, onClose, onDemo
           >
             Export Wire Log (.json)
           </button>
+          <button
+            type="button"
+            id="verify-audit-seal"
+            className="btn btn-flat btn-export"
+            onClick={() => verifyRef.current?.click()}
+            title="Verify any exported HELIOS LOOP audit JSON offline via WebCrypto SHA-256"
+          >
+            Verify Seal
+          </button>
+          <input ref={verifyRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(e) => void onVerifyFile(e)} />
         </span>
       </div>
       {/* Always mounted so screen readers hear the confirmation arrive. */}
-      <div className={`inspector-export mono ${exportStatus ? `tone-${exportStatus.tone}` : ""}`} role="status">
-        {exportStatus?.text}
-      </div>
+      {(() => {
+        const activeStatus = verifyStatus ?? exportStatus;
+        return (
+          <div className={`inspector-export mono ${activeStatus ? `tone-${activeStatus.tone}` : ""}`} role="status">
+            {activeStatus?.text}
+          </div>
+        );
+      })()}
       <div className="inspector-body mono">
         {rows.length === 0 && (
           <div className="inspector-empty">

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProtocolInspector } from "./components/ProtocolInspector";
 import { AUDIT_SCHEMA, auditFilename, auditUrl, exportWireLog, fetchAudit, saveFile, type AuditStatus } from "./lib/auditExport";
-import { canonicalAuditJson, sha256Hex } from "./lib/auditSeal";
+import { canonicalAuditJson, formatSealCheckMessage, sha256Hex, verifyAuditSeal } from "./lib/auditSeal";
 import { emptyTelemetry, hmacBadge } from "./lib/telemetry";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,6 +72,14 @@ describe("audit export outcome", () => {
       tone: "ok",
       text: `EXPORTED ${NAME} · 1 FRAMES · SHA-256 ${sha.slice(0, 8)}… SEAL MISMATCH`,
     });
+
+    const okSeal = await verifyAuditSeal(sealed);
+    expect(okSeal.status).toBe("verified");
+    expect(formatSealCheckMessage(NAME, okSeal)).toContain("✓ (0 BYTES TAMPERED)");
+    const badSeal = await verifyAuditSeal(tampered);
+    expect(badSeal.status).toBe("mismatch");
+    expect(badSeal.actual).toMatch(/^[0-9a-f]{64}$/);
+    expect(formatSealCheckMessage(NAME, badSeal)).toContain("TAMPER DETECTED");
   });
 
   it.each([
