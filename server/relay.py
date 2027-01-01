@@ -219,7 +219,7 @@ class FlightLoopSession:
         self.ctx.store.add_wire(self.session_id, format_met(self.craft.met), direction, frame)
 
     async def _wire(self, direction: str, frame: dict[str, Any]) -> None:
-        if self.session_id:
+        if self.session_id and (not self.ended or (direction == "out" and frame.get("type") == "end")):
             self._count_wire(direction, frame)
             self._record_wire(direction, frame)
             await self.broadcast({"type": "wire", "dir": direction, "frame": self._veil(direction, frame), "ts": time.time()})
@@ -258,12 +258,16 @@ class FlightLoopSession:
         return out
 
     async def broadcast(self, frame: dict[str, Any]) -> None:
+        if self.ctx.sessions.get(self.session_id, self) is not self:
+            return  # a reconnect took over before this notification reached the console
         if self.session_id and self.ctx.hub.listening(self.session_id):
             await self.ctx.hub.broadcast(self.session_id, self.console({**frame, "session_id": self.session_id}))
 
     # -------------------------------------------------------------- dispatch
     async def handle(self, msg: dict[str, Any]) -> None:
         mtype = msg.get("type")
+        if self.ended or (mtype == "setup" and self.session_id):
+            return
         if mtype == "setup":
             await self.on_setup(msg)
             self._arm_silence_timer()
@@ -271,12 +275,17 @@ class FlightLoopSession:
         if not self.session_id:
             return
         if mtype == "prompt" and msg.get("last") is False:
-            if not self.ended:
-                self._cancel_silence_timer()
-                self._partial_active = True
-                safe = redact_partial_prompt(str(msg.get("voicePrompt") or ""), self._sensitive)
-                await self.broadcast({"type": "partial_prompt", "text": safe})
+            self._cancel_silence_timer()
+            self._partial_active = True
+            safe = redact_partial_prompt(str(msg.get("voicePrompt") or ""), self._sensitive)
+            await self.broadcast({"type": "partial_prompt", "text": safe})
             return
+        if mtype == "prompt" and self.authz.snapshot and self.craft.outcome == "active":
+            # Honor a final hold before console I/O or a cancellable reply can let PRO beat it.
+            _, _, held = self._parse_order(str(msg.get("voicePrompt") or "").strip())
+            if held in ("burn", ORDER) and self.authz.revoke():
+                self._log("revoked", {})
+                self.persist()
         flight_input = mtype in ("prompt", "dtmf", "interrupt")
         if flight_input or mtype == "hangup":
             self._cancel_silence_timer()
@@ -289,6 +298,8 @@ class FlightLoopSession:
         if mtype == "error" and "description" in msg:
             msg = {**msg, "description": re.sub(r"https?://\S+", "[redacted-url]", str(msg.get("description") or ""))}
         await self._wire("in", msg)
+        if self.ended:
+            return  # console fan-out can yield to hangup or reconnect
         if mtype == "prompt":
             self._consecutive_error_recoveries = 0
             self._spawn(self.on_prompt(msg.get("voicePrompt", ""), msg.get("lang", "")))
@@ -479,17 +490,20 @@ class FlightLoopSession:
             self.mode = "pstn"
         self.craft = new_craft(parse_scenario(params.get("scenario")))
         self.dsky = fresh_dsky(self.craft.scenario)
+        # Flush the previous owner's latest tick and claim the session without yielding.
+        old = self.ctx.sessions.get(sid)
+        if old is not None:
+            old.stop()
         restored = self._restore()
-        await self._wire("in", msg)
         reconnect = msg.get("connectionType") == "reconnect" or restored
         if not reconnect:
             self.returning = self._returning_view(self.ctx.store.register_call(self.caller_id, sid))
-        old = self.ctx.sessions.get(sid)
-        if old is not None and old is not self:
-            old.stop()
         self.ctx.sessions[sid] = self
+        await self._wire("in", msg)
         self.persist()
         await self.send_snapshot()
+        if self.ended:
+            return
         self._start_ticker()
         if reconnect:
             if self.craft.outcome != "active":  # dropped before `end` arrived: close the call
@@ -553,7 +567,7 @@ class FlightLoopSession:
         }
 
     def persist(self) -> None:
-        if self.session_id:
+        if self.ctx.sessions.get(self.session_id) is self:
             self.ctx.store.save_session(self.session_id, self.caller_id, self.mode, self.state_blob(), self.craft.outcome)
 
     def _dsky_prog(self) -> str:
@@ -645,7 +659,7 @@ class FlightLoopSession:
             await self.send_transcript_tail()
 
     def _record_agent(self, text: str, loop: int, lang: str, speaker: str | None) -> None:
-        if not text:
+        if not text or self.ended:
             return
         roster = loops_for(self.craft.scenario)
         spk = speaker or (roster[loop].speaker if loop in roster else "LOOP")
@@ -817,11 +831,16 @@ class FlightLoopSession:
         await self.send_state()
 
     # -------------------------------------------------------------- prompts
+    def _parse_order(self, text: str) -> tuple[int, str, str]:
+        target, rest = crew.parse_loop_switch(text, self.craft.scenario)
+        # A loop switch can split a negation from its verb. Check the whole utterance first.
+        held = negated_order(text) or (negated_order(rest) if target and rest else "")
+        return target, rest, held
+
     async def on_prompt(self, text: str, stt_lang: str = "") -> None:
         text = (text or "").strip()
         if not text:
             return
-        said = text  # negation is read off the whole utterance, before a callsign is split from it
         events = self.advance_clock()
         french = crew.detect_french(text, stt_lang)
         self._record_caller(text, "fr-FR" if french else "en-US")
@@ -843,21 +862,18 @@ class FlightLoopSession:
             return
         if cut and isinstance(self.craft, RcsSpacecraft) and self.craft.take_the_loop():
             self._log("action", {"action": "cut_in"})
-        target, rest = crew.parse_loop_switch(text, self.craft.scenario)
+        target, rest, held = self._parse_order(text)
         if target and target != self.loop:
             await self.switch_loop(target, announce=not rest)
             if not rest:
                 return
             text = rest
-        held = negated_order(said) or negated_order(text)
         # Heard on every loop: a refused 3742# leaves FLIGHT on the AGC, which otherwise takes no voice.
         if self.craft.scenario == 1 and is_readback(text) and not held:
             await self._read_back(text)
             return
         if self.loop == 4:
             if held:  # the AGC takes no voice orders, but a hold is always heard
-                if held in ("burn", ORDER) and self.authz.revoke():
-                    self._log("revoked", {})
                 await self.say([Segment(hold_line(held))], 4)
                 await self.send_state()
                 return
@@ -865,8 +881,6 @@ class FlightLoopSession:
             return
         was_ready = burn_ready(self.craft)
         plan = self._plan(text, french, snap, held)
-        if plan.intent == "hold" and plan.actions.get("hold") in ("burn", ORDER) and self.authz.revoke():
-            self._log("revoked", {})
         if plan.loop == 2 and plan.intent == "burn" and burn_ready(self.craft) and not self.authz.seal:
             snapshot = self.authz.snapshot
             if self.authz.readback and not snapshot.stale_reason(self.craft):  # asking again keeps a good readback
@@ -1031,7 +1045,8 @@ class FlightLoopSession:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
         try:
-            await self._roll_back(heard, duration_ms, cut_t0)
+            if not self.ended:
+                await self._roll_back(heard, duration_ms, cut_t0)
         finally:
             if over_closing:
                 self._cut_short.set()  # FLIGHT talked over the sign-off: hang up now
@@ -1138,7 +1153,8 @@ class FlightLoopSession:
             d["buffer"] = ""
             d["comp_acty"] = True
             await self.send_state()
-            self._execute(code)
+            if not self.ended:
+                self._execute(code)
             return
         if len(d["buffer"]) >= 4:
             self._log("dsky", {"ok": False, "code": d["buffer"] + digit, "kind": "opr_err", "message": "OPR ERR · 5TH DIGIT"})
@@ -1213,6 +1229,8 @@ class FlightLoopSession:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        if self.ctx.sessions.get(self.session_id) is not self:
+            return
         self._committed, self._closing, self._end_task = False, None, None
         self._consecutive_silence_reprompts = 0
         self.latency.silence_reprompts = 0
@@ -1240,14 +1258,16 @@ class FlightLoopSession:
         self._arm_silence_timer()
 
     def stop(self) -> None:
+        if self.ctx.sessions.get(self.session_id) is not self:
+            return
+        self.ended = True
         self._cancel_silence_timer()
         self._partial_active = False
         for t in (self._turn, self._closing, self._ticker, self._end_task):
             if t and not t.done():
                 t.cancel()
         self.persist()
-        if self.ctx.sessions.get(self.session_id) is self:
-            del self.ctx.sessions[self.session_id]
+        del self.ctx.sessions[self.session_id]
 
 
 def _spoken_in(text: str) -> str:

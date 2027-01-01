@@ -136,6 +136,69 @@ async def test_outcome_is_recorded_even_if_the_call_drops_and_a_reconnect_hangs_
     assert len(ctx.store.events("CA-drop", "outcome")) == 1
 
 
+async def test_reconnect_restores_the_latest_tick_before_the_next_periodic_save(ctx):
+    old, _ = await open_session(ctx)
+    old.craft.advance(3)
+    current, _ = await open_session(ctx, connectionType="reconnect")
+    assert current.craft.met == old.craft.met
+    assert current.craft.o2 == old.craft.o2
+
+
+async def test_old_socket_cannot_overwrite_a_reconnected_mission(ctx):
+    old, wire = await open_session(ctx)
+    current, _ = await open_session(ctx, connectionType="reconnect")
+    await keys(current, "42102#")
+    wire.clear()
+    await say(old, "EECOM, status")
+    old.stop()  # old run_relay finally runs after the replacement has flown a command
+    assert ctx.sessions[current.session_id] is current
+    assert ctx.store.load_session(current.session_id)["state"]["craft"]["cryo_isolated"]
+    assert not wire.frames
+
+
+async def test_reconnect_during_pro_cannot_execute_on_the_retired_socket(ctx):
+    old, _ = await open_session(ctx)
+    await ready_to_burn(old)
+    await keys(old, "3742")
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def slow_console():
+        paused.set()
+        await resume.wait()
+
+    old.send_state = slow_console
+    pro = asyncio.create_task(old.handle({"type": "dtmf", "digit": "#"}))
+    await asyncio.wait_for(paused.wait(), 2)
+    current, _ = await open_session(ctx, connectionType="reconnect")
+    resume.set()
+    await pro
+    assert not ctx.store.events(current.session_id, "authorization")
+    assert not ctx.store.events(current.session_id, "outcome")
+    assert current.craft.outcome == "active"
+
+
+async def test_second_setup_cannot_rebind_the_same_socket(ctx):
+    s, _ = await open_session(ctx)
+    sid = s.session_id
+    await s.handle({"type": "setup", "callSid": "CA-other"})
+    assert s.session_id == sid and ctx.sessions == {sid: s}
+    assert ctx.store.load_session("CA-other") is None
+
+
+async def test_late_frames_after_end_cannot_rewrite_the_sign_off_or_audit(ctx):
+    s, wire = await open_session(ctx)
+    await s._handle_events(s.craft.advance(600))
+    await s._end_task
+    transcript = ctx.store.transcript(s.session_id)
+    last_wire = ctx.store.last_wire_id(s.session_id)
+    await s.handle({"type": "interrupt", "utteranceUntilInterrupt": ""})
+    await say(s, "Flight, say again")
+    await s.handle({"type": "dtmf", "digit": "4"})
+    assert ctx.store.transcript(s.session_id) == transcript
+    assert ctx.store.last_wire_id(s.session_id) == last_wire
+    assert_recorded_and_hung_up(ctx, s, wire, "los")
+
+
 async def test_reset_clears_the_hang_up_so_the_next_attempt_can_close_again(ctx):
     s, wire = await open_session(ctx, sid="CA-again")
     for _ in range(2):

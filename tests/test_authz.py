@@ -273,6 +273,39 @@ async def test_a_spoken_hold_on_the_agc_loop_still_voids_the_readback(ctx):
     assert not s.craft.tei_executed
 
 
+async def test_final_hold_beats_pro_already_queued_on_the_socket(ctx):
+    s, _ = await ready_session(ctx)
+    await readback(s)
+    await keys(s, "43742")
+    hold = {"type": "prompt", "voicePrompt": "Cancel the burn"}
+    await s.handle({**hold, "last": False})
+    assert s.authz.readback  # a partial hypothesis cannot revoke
+    await s.handle({**hold, "last": True})
+    await s.handle({"type": "dtmf", "digit": "#"})  # no yield for the spoken reply
+    await s.wait_idle()
+    assert not s.craft.tei_executed
+    assert s.dsky["last"]["missing"] == ["NO VOICE READBACK"]
+    assert len(ctx.store.events(s.session_id, "revoked")) == 1
+
+
+async def test_hold_is_durable_before_console_io_or_copilot_authorization(ctx):
+    s, _ = await ready_session(ctx)
+    await s.require_second_authorizer()
+    await readback(s)
+    snapshot_id = s.authz.snapshot.id
+    refusals = []
+
+    async def during_broadcast(frame):
+        if frame["type"] == "wire" and frame["dir"] == "in":
+            assert ctx.store.load_session(s.session_id)["state"]["authz"]["readback"] is None
+            refusals.append(await s.authorize_copilot("3742#", snapshot_id))
+
+    s.broadcast = during_broadcast
+    await say(s, "FIDO, abort the burn")
+    assert refusals == ["NO VOICE READBACK"]
+    assert not s.craft.tei_executed
+
+
 async def test_a_negated_readback_is_a_hold(ctx):
     s, wire = await ready_session(ctx)
     wire.clear()

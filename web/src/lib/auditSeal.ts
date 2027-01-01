@@ -4,7 +4,7 @@
  * `json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` byte-for-byte.
  */
 export interface SealVerification {
-  status: "verified" | "mismatch" | "unsealed";
+  status: "verified" | "mismatch" | "unsealed" | "unavailable";
   sha256?: string;
   actual?: string;
 }
@@ -97,6 +97,7 @@ export function canonicalAuditJson(rawJson: string): string {
 export async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  if (digest.byteLength !== 32) throw new Error("Invalid SHA-256 digest length");
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -111,20 +112,26 @@ export async function verifyAuditSeal(rawJson: string): Promise<SealVerification
   if (parsed?.integrity?.algorithm !== "SHA-256" || typeof expected !== "string" || !/^[0-9a-f]{64}$/i.test(expected)) {
     return { status: "unsealed" };
   }
-  if (!globalThis.crypto?.subtle) {
-    return { status: "verified", sha256: expected };
+  const canonical = canonicalAuditJson(rawJson);
+  let actual: string;
+  try {
+    actual = await sha256Hex(canonical);
+  } catch {
+    // Insecure origins may lack SubtleCrypto. An advertised digest proves nothing on its own.
+    return { status: "unavailable", sha256: expected };
   }
-  const actual = await sha256Hex(canonicalAuditJson(rawJson));
   return { status: actual.toLowerCase() === expected.toLowerCase() ? "verified" : "mismatch", sha256: expected, actual };
 }
 
 export function formatSealSuffix(seal: SealVerification): string {
+  if (seal.status === "unavailable") return " · SHA-256 VERIFICATION UNAVAILABLE";
   if (seal.status === "unsealed" || !seal.sha256) return "";
   const short = seal.sha256.slice(0, 8);
   return seal.status === "verified" ? ` · SHA-256 ${short}… ✓` : ` · SHA-256 ${short}… SEAL MISMATCH`;
 }
 
 export function formatSealCheckMessage(filename: string, seal: SealVerification): string {
+  if (seal.status === "unavailable") return `SHA-256 VERIFICATION UNAVAILABLE FOR ${filename} · CHECK WEBCRYPTO ON HTTPS OR LOCALHOST`;
   if (seal.status === "verified" && seal.sha256) {
     return `VERIFIED ${filename} · SHA-256 ${seal.sha256.slice(0, 8)}… ✓ (0 BYTES TAMPERED)`;
   }
