@@ -115,7 +115,7 @@ function Trajectory({ craft, linked }: { craft: Craft; linked: boolean }) {
       </g>
       <g className="body moon">
         <circle cx="330" cy="112" r="13" />
-        <text x="330" y="88" textAnchor="middle">
+        <text x="330" y="141" textAnchor="middle">
           MOON
         </text>
       </g>

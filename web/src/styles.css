@@ -1353,9 +1353,36 @@ input:focus-visible {
 }
 
 .paper-empty {
-  margin: 10px 12px;
+  margin: 10px 12px 6px;
   color: var(--ink-soft);
   font-size: 12px;
+}
+
+.paper-roster {
+  margin: 4px 12px 10px;
+  padding: 6px 0 0;
+  border-top: 1px dashed rgba(45, 40, 28, 0.25);
+  display: grid;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+
+.paper-roster > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.paper-roster dt {
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--ink);
+}
+
+.paper-roster dd {
+  margin: 0;
 }
 
 .strip-row {

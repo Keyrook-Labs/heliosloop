@@ -81,7 +81,17 @@ export function FlightStrip({ entries, speech, partialPrompt = "", queued, live,
       )}
       <div className="strip-rail">
         <div className="paper" ref={ref}>
-          {entries.length === 0 && <p className="paper-empty">{idle || (live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or Watch Live Calls and dial in, to take the FLIGHT chair.")}</p>}
+          {entries.length === 0 && (
+            <>
+              <p className="paper-empty">{idle || (live ? "Loop open. Awaiting traffic." : "Loop closed. Press OPEN FLIGHT LOOP, or Watch Live Calls and dial in, to take the FLIGHT chair.")}</p>
+              <dl className="paper-roster mono" aria-label="Mission voice loops">
+                <div><dt>LOOP 1 · EECOM</dt><dd>Elena Vance — Cryo-2 O2 pressure &amp; Bus-B load shed</dd></div>
+                <div><dt>LOOP 2 · FIDO</dt><dd>Marcus Okafor — Free-return TEI burn vector &amp; ΔV margin</dd></div>
+                <div><dt>LOOP 3 · CAPCOM</dt><dd>Cmdr. Claire Laurent — Bilingual EN/FR crew readiness</dd></div>
+                <div><dt>LOOP 4 · AGC-71</dt><dd>Two-person DSKY keypad — press 4 + Verb/Noun + # to commit</dd></div>
+              </dl>
+            </>
+          )}
           {entries.map((e) => {
             const isSpeaking = e.id === speakingId && speech;
             const isQueued = queuedIds.has(e.id);
