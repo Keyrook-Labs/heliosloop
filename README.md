@@ -1,6 +1,6 @@
 # HELIOS LOOP
 
-**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.6.0` · `750/750` automated tests PASS: `392` pytest + `358` Vitest).
+**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.6.0` · `761/761` automated tests PASS: `399` pytest + `362` Vitest).
 
 ## Visual Showcase
 
@@ -214,8 +214,8 @@ A number is caught when written, spoken digit by digit ("five five five zero one
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                   # 368 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 354 Vitest tests
+.venv/bin/pytest -q                                   # 399 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 362 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py      # six screenshots plus layout and live-feed checks (headless Chrome, --mute-audio; a few minutes)
 ```
 
