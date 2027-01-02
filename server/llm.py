@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from contextlib import aclosing
 from typing import Any, AsyncIterator
 
@@ -21,6 +22,24 @@ from .crew import LOOPS, Segment, TurnPlan, mock_reply
 
 log = logging.getLogger("helios.llm")
 VOICE_TIMEOUT = 5.0  # maximum wait for speakable Gemini text, even with SSE heartbeats
+
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|mailto:)[^)]+\)")
+_MD_HEADING_RE = re.compile(r"(?:^|\n)\s*#{2,6}\s+|\r?\n\s*#\s+|^\s*#\s+(?=[A-ZÀ-Ý])")
+_MD_BULLET_RE = re.compile(r"\r?\n\s*(?:[-*+•]\s+)?")
+_MD_FENCE_RE = re.compile(r"```[a-zA-Z0-9_-]*")
+
+
+def clean_spoken_chunk(token: str) -> str:
+    """Strip markdown tokens from streaming LLM chunks while preserving DSKY codes like 2102# and spaces."""
+    if not token:
+        return ""
+    cleaned = _MD_LINK_RE.sub(r"\1", token)
+    cleaned = _MD_FENCE_RE.sub("", cleaned)
+    cleaned = _MD_HEADING_RE.sub(lambda m: " " if "\n" in m.group(0) else "", cleaned)
+    cleaned = _MD_BULLET_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+    cleaned = re.sub(r"(?<!\d)\*|\*(?!\d)", "", cleaned)
+    return re.sub(r" {2,}", " ", cleaned)
 
 
 PERSONAS = {
@@ -178,9 +197,10 @@ class DialogueEngine:
             else:
                 gen = self._gemini(system, messages)
             async for tok in gen:
-                if tok and (got_any or tok.strip()):
+                cleaned = clean_spoken_chunk(tok)
+                if cleaned and (got_any or cleaned.strip()):
                     got_any = True
-                    yield tok
+                    yield cleaned
         except Exception as exc:  # network, auth, rate limit
             log.warning("LLM provider %s failed: %s", self.provider, type(exc).__name__)
         if not got_any:
@@ -319,4 +339,4 @@ def _chunk(text: str, size: int = 3) -> list[str]:
     return out
 
 
-__all__ = ["DialogueEngine", "build_system_prompt", "history_messages", "LOOPS"]
+__all__ = ["DialogueEngine", "build_system_prompt", "clean_spoken_chunk", "history_messages", "LOOPS"]

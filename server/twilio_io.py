@@ -53,15 +53,18 @@ def build_twiml(settings: Settings, base_https: str, welcome: str, caller_id: st
     ws_url = relay_ws_url(base_https)
     action = base_https.rstrip("/") + "/twiml/after"
     voice = settings.voice_gnc if scenario == 2 else settings.voice_eecom
+    tts_provider = settings.tts_provider or "Google"
+    stt_provider = settings.transcription_provider or "Deepgram"
+    speech_model = settings.speech_model or "nova-3-general"
     attrs = {
         "url": ws_url,
         "welcomeGreeting": welcome,
         "welcomeGreetingInterruptible": "any",
         "language": "en-US",
-        "ttsProvider": "Google",
+        "ttsProvider": tts_provider,
         "voice": voice,
-        "transcriptionProvider": "Deepgram",
-        "speechModel": "nova-3-general",
+        "transcriptionProvider": stt_provider,
+        "speechModel": speech_model,
         "interruptible": "true",
         "dtmfDetection": "true",
         "partialPrompts": "true",
@@ -72,12 +75,12 @@ def build_twiml(settings: Settings, base_https: str, welcome: str, caller_id: st
     }
     attr_s = " ".join(f"{k}={quoteattr(v)}" for k, v in attrs.items())
     lang_en = (
-        f'<Language code="en-US" ttsProvider="Google" voice={quoteattr(voice)} '
-        f'transcriptionProvider="Deepgram" speechModel="nova-3-general"/>'
+        f'<Language code="en-US" ttsProvider={quoteattr(tts_provider)} voice={quoteattr(voice)} '
+        f'transcriptionProvider={quoteattr(stt_provider)} speechModel={quoteattr(speech_model)}/>'
     )
     lang_fr = (
-        f'<Language code="fr-FR" ttsProvider="Google" voice={quoteattr(settings.voice_fr)} '
-        f'transcriptionProvider="Deepgram" speechModel="nova-3-general"/>'
+        f'<Language code="fr-FR" ttsProvider={quoteattr(tts_provider)} voice={quoteattr(settings.voice_fr)} '
+        f'transcriptionProvider={quoteattr(stt_provider)} speechModel={quoteattr(speech_model)}/>'
     )
     param = f"<Parameter name=\"callerId\" value={quoteattr(caller_id)}/>"
     if scenario == 2:

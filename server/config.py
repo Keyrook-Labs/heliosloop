@@ -43,6 +43,9 @@ class Settings:
     twilio_phone_number: str = ""
     twilio_validate_signature: bool = True
     console_api_key: str = ""
+    tts_provider: str = "Google"
+    transcription_provider: str = "Deepgram"
+    speech_model: str = "nova-3-general"
     voice_eecom: str = "en-US-Neural2-F"
     voice_gnc: str = "en-US-Neural2-J"  # Scenario 02 seats GNC on loop 1
     voice_fido: str = "en-US-Neural2-D"
@@ -85,6 +88,9 @@ class Settings:
             twilio_phone_number=env("TWILIO_PHONE_NUMBER", ""),
             twilio_validate_signature=_bool("TWILIO_VALIDATE_SIGNATURE", True),
             console_api_key=env("CONSOLE_API_KEY", ""),
+            tts_provider=env("TTS_PROVIDER", "").strip() or "Google",
+            transcription_provider=env("TRANSCRIPTION_PROVIDER", "").strip() or "Deepgram",
+            speech_model=env("SPEECH_MODEL", "").strip() or "nova-3-general",
             voice_eecom=env("TTS_VOICE_EECOM", "en-US-Neural2-F"),
             voice_gnc=env("TTS_VOICE_GNC", "en-US-Neural2-J"),
             voice_fido=env("TTS_VOICE_FIDO", "en-US-Neural2-D"),
