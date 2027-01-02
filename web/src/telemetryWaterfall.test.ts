@@ -26,7 +26,7 @@ describe("voice link latency waterfall telemetry", () => {
     const telemetry = aggregateTelemetry([]);
     const preflight = (liveReady: boolean): HeliosPreflight => ({
       service: "heliosloop",
-      version: "2.2.0",
+      version: "2.7.0",
       status: liveReady ? "live-ready" : "demo",
       live_ready: liveReady,
       checks: {

@@ -64,6 +64,9 @@ def build_twiml(settings: Settings, base_https: str, welcome: str, caller_id: st
         "speechModel": "nova-3-general",
         "interruptible": "true",
         "dtmfDetection": "true",
+        "partialPrompts": "true",
+        "partialPromptOnHangup": "false",
+        "events": "speaker-events",
         "reportInputDuringAgentSpeech": "any",
         "hints": f"{RELAY_HINTS},{RCS_HINTS}" if scenario == 2 else RELAY_HINTS,
     }

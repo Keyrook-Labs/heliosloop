@@ -197,3 +197,40 @@ def test_silence_interval_defaults_and_explicit_overrides(monkeypatch):
     monkeypatch.setenv("HELIOS_SILENCE_REPROMPT_SEC", "0.15")
     assert Settings.from_env().silence_reprompt_seconds == 0.15
     assert Settings(tick_seconds=0.0, silence_reprompt_seconds=0.15).silence_reprompt_seconds == 0.15
+
+
+async def test_live_speaker_events_gate_radio_check_and_closing_end(ctx):
+    ctx.settings.silence_reprompt_seconds = 0.15
+    ctx.settings.end_delay_scale = 1.0
+    session, wire = await open_session(ctx, "CA" + "f1" * 16, transport="relay")
+    session._speaker_end_grace_sec = 0.25
+    wire.clear()
+
+    # 1. Active agent/client speaker events pause silence radio checks until both stop.
+    await session.handle({"type": "info", "name": "agentSpeaking", "value": "on"})
+    await session.handle({"type": "info", "name": "clientSpeaking", "value": "on"})
+    await asyncio.sleep(0.22)
+    assert session.latency.silence_reprompts == 0
+    await session.handle({"type": "info", "name": "agentSpeaking", "value": "off"})
+    await asyncio.sleep(0.22)
+    assert session.latency.silence_reprompts == 0
+    await session.handle({"type": "info", "name": "clientSpeaking", "value": "off"})
+    async with asyncio.timeout(2):
+        while session.latency.silence_reprompts == 0:
+            await asyncio.sleep(0.01)
+    await session.wait_idle()
+    assert session.latency.silence_reprompts == 1
+
+    # 2. Mission closing waits for live agentSpeaking="off" before sending ConversationRelay end.
+    await session.handle({"type": "info", "name": "agentSpeaking", "value": "on"})
+    session.craft.outcome = "los"
+    async def closing():
+        await session.say([__import__("server.crew", fromlist=["Segment"]).Segment("Signal lost on Helios Seven.")], 1)
+    session._close_mission(closing, "Signal lost on Helios Seven.")
+    await asyncio.sleep(0.08)
+    assert not wire.of("end")
+    await session.handle({"type": "info", "name": "agentSpeaking", "value": "off"})
+    assert session._end_task is not None
+    await asyncio.wait_for(session._end_task, 1.0)
+    assert wire.of("end")
+

@@ -1,6 +1,6 @@
 # HELIOS LOOP
 
-**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.6.0` · `761/761` automated tests PASS: `399` pytest + `362` Vitest).
+**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.7.0` · `763/763` automated tests PASS: `401` pytest + `362` Vitest).
 
 ## Visual Showcase
 
@@ -23,6 +23,10 @@
 ![The same mission in a 1024 px side-by-side window: nothing clipped, the procedure ledger still on screen](docs/screenshot-side-by-side.png)
 
 ![HELIOS LOOP Protocol Inspector after triggering LINE GLITCH: inbound ConversationRelay error frame redacted, EECOM S-band static recovery spoken with DSKY fallback, and waterfall showing RECOVERED count](docs/screenshot-glitch-recovery.png)
+
+## New in v2.7.0
+
+- **Live-Call ConversationRelay `partialPrompts="true"`, `partialPromptOnHangup="false"`, and `events="speaker-events"` Playback Sync.** `/twiml/voice` now enables real-time interim captions and Twilio speaker events (`agentSpeaking` / `clientSpeaking`) on live phone calls. Silence radio-checks pause while either Flight or an Apollo loop is speaking and re-arm cleanly once both stop; mission closing sign-offs coordinate `{"type": "end"}` with `agentSpeaking="off"` (with bounded safety timeout fallback) so final splashdown/LOS debrief audio is never cut short. Error-frame pre-truncation redaction also scrubs `www.` URLs and `VX`/`AP` SIDs alongside `AC`/`CA`/`SK`/`sk-`/`AIza` credentials (`763/763` automated tests PASS: `401` pytest + `362` Vitest).
 
 ## New in v2.5.2
 
@@ -214,7 +218,7 @@ A number is caught when written, spoken digit by digit ("five five five zero one
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                   # 399 backend tests
+.venv/bin/pytest -q                                   # 401 backend tests
 cd web && npm run typecheck && npm test && npm run build   # 362 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py      # six screenshots plus layout and live-feed checks (headless Chrome, --mute-audio; a few minutes)
 ```

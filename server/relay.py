@@ -152,6 +152,12 @@ class FlightLoopSession:
         self._partial_active = False
         self._consecutive_silence_reprompts = 0
         self._silence_timer: asyncio.Task | None = None
+        self._active_speakers: set[str] = set()
+        self._speaker_events_seen = False
+        self._agent_speaking_events = 0
+        self._agent_speaking_idle = asyncio.Event()
+        self._agent_speaking_idle.set()
+        self._speaker_end_grace_sec = 6.0
         self._sensitive = configured_secrets(ctx.settings)
         self._held = ""  # digits at the end of a streamed reply, kept off the console until whole
         self._keyed = ""  # keypad digits since the last # or *
@@ -274,6 +280,24 @@ class FlightLoopSession:
             return
         if not self.session_id:
             return
+        if mtype == "info" and self.transport != "sim" and msg.get("name") in ("agentSpeaking", "clientSpeaking"):
+            speaker, value = msg["name"], msg.get("value")
+            if value in ("on", "off"):
+                self._speaker_events_seen = True
+                if value == "on":
+                    self._active_speakers.add(speaker)
+                    if speaker == "agentSpeaking":
+                        self._agent_speaking_events += 1
+                        self._agent_speaking_idle.clear()
+                    self._cancel_silence_timer()
+                else:
+                    self._active_speakers.discard(speaker)
+                    if speaker == "agentSpeaking":
+                        self._agent_speaking_idle.set()
+                    if not self._active_speakers:
+                        self._arm_silence_timer()
+            await self._wire("in", {"type": "info", "name": speaker, "value": value})
+            return
         if mtype == "prompt" and msg.get("last") is False:
             self._cancel_silence_timer()
             self._partial_active = True
@@ -296,7 +320,10 @@ class FlightLoopSession:
             digit = str(msg.get("digit", ""))
             self._keyed = self._keyed + digit if digit in tuple("0123456789") else ""
         if mtype == "error" and "description" in msg:
-            msg = {**msg, "description": re.sub(r"https?://\S+", "[redacted-url]", str(msg.get("description") or ""))}
+            raw_err = str(msg.get("description") or "")
+            raw_err = re.sub(r"https?://\S+|www\.\S+", "[redacted-url]", raw_err)
+            raw_err = re.sub(r"(?<![A-Za-z0-9])(?:VX|AP)[0-9a-fA-F]{16,}", "[redacted]", raw_err)
+            msg = {**msg, "description": raw_err}
         await self._wire("in", msg)
         if self.ended:
             return  # console fan-out can yield to hangup or reconnect
@@ -348,6 +375,7 @@ class FlightLoopSession:
             and not self.ended
             and self.craft.outcome == "active"
             and not self._partial_active
+            and not self._active_speakers
             and self._consecutive_silence_reprompts < 2
         )
 
@@ -773,14 +801,15 @@ class FlightLoopSession:
             self._turn.cancel()  # a caution callout yields to the end of the mission
         self._cut_short.clear()
         self._closing_words, self._closing_from = _words(words), len(self.history)
+        events_before = self._agent_speaking_events
         self._closing = asyncio.create_task(self._speak_closing(traffic))
         delay = min(16.0, 2.0 + len(words) / 14.0) * self.ctx.settings.end_delay_scale
-        self._end_task = asyncio.create_task(self._hang_up(delay, frames))
+        self._end_task = asyncio.create_task(self._hang_up(delay, frames, events_before))
 
     async def _speak_closing(self, traffic: Callable[[], Coroutine[Any, Any, None]]) -> None:
         await self._guard(traffic())
 
-    async def _hang_up(self, delay: float, frames: tuple[dict[str, Any], ...]) -> None:
+    async def _hang_up(self, delay: float, frames: tuple[dict[str, Any], ...], events_before: int = 0) -> None:
         debrief = self.craft.debrief()
         for frame in frames:
             await self.broadcast(frame)
@@ -788,8 +817,20 @@ class FlightLoopSession:
         await self.send_state()
         if self._closing:
             await asyncio.wait({self._closing})  # returns whether it finished or was cut off
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(self._cut_short.wait(), delay)  # let the words play out
+        if self.transport != "sim" and "agentSpeaking" in self._active_speakers:
+            grace = max(delay, self._speaker_end_grace_sec) if self.ctx.settings.end_delay_scale > 0 else self._speaker_end_grace_sec
+            waiters = {
+                asyncio.create_task(self._cut_short.wait()),
+                asyncio.create_task(self._agent_speaking_idle.wait()),
+            }
+            _, pending = await asyncio.wait(waiters, timeout=max(0.05, grace), return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        elif not (self.transport != "sim" and self._speaker_events_seen and self._agent_speaking_events > events_before):
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._cut_short.wait(), delay)  # let the words play out
         self.ended = True
         await self._clear_partial()
         await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": self.craft.outcome, "debrief": debrief})})
@@ -1233,6 +1274,10 @@ class FlightLoopSession:
             return
         self._committed, self._closing, self._end_task = False, None, None
         self._consecutive_silence_reprompts = 0
+        self._active_speakers.clear()
+        self._speaker_events_seen = False
+        self._agent_speaking_events = 0
+        self._agent_speaking_idle.set()
         self.latency.silence_reprompts = 0
         self.craft = new_craft(self.craft.scenario)
         self.loop, self.prev_loop = 1, 1

@@ -106,6 +106,9 @@ def test_twiml_conversation_relay_attributes(settings):
     assert node.get("reportInputDuringAgentSpeech") == "any"
     assert node.get("dtmfDetection") == "true"
     assert node.get("interruptible") == "true"
+    assert node.get("partialPrompts") == "true"
+    assert node.get("partialPromptOnHangup") == "false"
+    assert node.get("events") == "speaker-events"
     assert node.get("welcomeGreetingInterruptible") == "any"
     assert node.get("url") == "wss://helios.test/ws/relay"
 

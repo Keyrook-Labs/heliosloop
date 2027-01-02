@@ -62,3 +62,32 @@ def test_helios_error_frame_speaks_in_character_recovery_and_throttles_storm(tmp
         assert audit["wire"]["summary"]["latency"]["error_recoveries"] == 1
         assert "2065550199" not in str(audit)
         assert "secret.example" not in str(audit)
+
+
+def test_helios_error_frame_redacts_tail_credentials_before_truncation(tmp_path):
+    app = create_app(_settings(tmp_path))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/sim") as ws:
+            ws.send_json({
+                "type": "setup",
+                "sessionId": "VX-SIM-err-tail",
+                "callSid": "SIM-err-tail",
+                "from": "flight-sim",
+                "to": "helios-loop",
+                "customParameters": {"simulator": "true"},
+            })
+            _drain_text(ws)
+            _drain_text(ws)
+            pad = "S-band carrier jitter " + ("z" * 80)
+            ws.send_json({
+                "type": "error",
+                "code": 64109,
+                "description": f"{pad} VX1234567890abcdef1234567890abcd AIzaSyFakeHeliosKey9876543210987 www.private.example/tok",
+            })
+            _drain_text(ws)
+        audit = client.get("/api/sessions/SIM-err-tail/audit").json()
+        raw = str(audit)
+        assert "VX1234567890" not in raw
+        assert "AIzaSyFakeHeliosKey" not in raw
+        assert "private.example" not in raw
+
