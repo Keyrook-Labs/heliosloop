@@ -454,6 +454,24 @@ def test_server_and_web_versions_match(settings):
     web = Path(__file__).resolve().parent.parent / "web"
     package = json.loads((web / "package.json").read_text())
     lock = json.loads((web / "package-lock.json").read_text())
-    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "2.7.0"
+    assert VERSION == package["version"] == lock["version"] == lock["packages"][""]["version"] == "2.7.1"
     with TestClient(create_app(settings)) as client:
-        assert client.get("/api/health").json()["version"] == "2.7.0"
+        assert client.get("/api/health").json()["version"] == "2.7.1"
+
+
+async def test_info_payloads_are_bounded_before_storage_and_on_legacy_export(ctx, settings):
+    from server.audit import verify_audit_integrity
+
+    s, _ = await open_session(ctx, sid="CA-info")
+    valid = {"type": "info", "name": "agentSpeaking", "value": "on"}
+    await s.handle({**valid, "extra": "private"})
+    await s.handle({**valid, "value": ["off", "private"]})
+    await s.handle({**valid, "name": {"private": True}})
+    assert s._active_speakers == {"agentSpeaking"}
+    assert "private" not in json.dumps(ctx.store.wire_log(s.session_id))
+    ctx.store.add_wire(s.session_id, "104:12:08", "in", {**valid, "value": {"private": "\ud800"}})
+    s.stop()
+    doc = export(settings, s.session_id).json()
+    assert frames_of(doc, "info") == [valid, *[{"type": "info"}] * 3]
+    assert doc["wire"]["summary"]["info"] == 4
+    assert verify_audit_integrity(doc)

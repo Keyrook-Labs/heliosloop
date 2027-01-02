@@ -37,6 +37,7 @@ from .audit import (
     redact_entry,
     redact_heard,
     redact_partial_prompt,
+    safe_info,
 )
 from .config import Settings
 from .crew import LOOPS, Segment, TurnPlan, loops_for
@@ -153,10 +154,8 @@ class FlightLoopSession:
         self._consecutive_silence_reprompts = 0
         self._silence_timer: asyncio.Task | None = None
         self._active_speakers: set[str] = set()
-        self._speaker_events_seen = False
-        self._agent_speaking_events = 0
-        self._agent_speaking_idle = asyncio.Event()
-        self._agent_speaking_idle.set()
+        self._playback_changed = asyncio.Event()
+        self._closing_playback = False
         self._speaker_end_grace_sec = 6.0
         self._sensitive = configured_secrets(ctx.settings)
         self._held = ""  # digits at the end of a streamed reply, kept off the console until whole
@@ -177,7 +176,7 @@ class FlightLoopSession:
         self._closing: asyncio.Task | None = None
         self._closing_words = ""
         self._closing_from = 0  # index in ``history`` of the first closing line
-        self._cut_short = asyncio.Event()
+        self._cut_short = False
         self._last_tick = time.monotonic()
         self._tick_count = 0
         self._pending_broadcast: dict[str, Any] | None = None
@@ -189,7 +188,7 @@ class FlightLoopSession:
         try:
             await self._send(frame)
         except Exception as exc:
-            log.debug("send failed: %s", exc)
+            log.debug("send failed: %s", type(exc).__name__)
         await self._wire("out", frame)
 
     def _count_wire(self, direction: str, frame: dict[str, Any]) -> None:
@@ -280,24 +279,25 @@ class FlightLoopSession:
             return
         if not self.session_id:
             return
-        if mtype == "info" and self.transport != "sim" and msg.get("name") in ("agentSpeaking", "clientSpeaking"):
-            speaker, value = msg["name"], msg.get("value")
-            if value in ("on", "off"):
-                self._speaker_events_seen = True
-                if value == "on":
-                    self._active_speakers.add(speaker)
-                    if speaker == "agentSpeaking":
-                        self._agent_speaking_events += 1
-                        self._agent_speaking_idle.clear()
-                    self._cancel_silence_timer()
-                else:
-                    self._active_speakers.discard(speaker)
-                    if speaker == "agentSpeaking":
-                        self._agent_speaking_idle.set()
-                    if not self._active_speakers:
-                        self._arm_silence_timer()
-            await self._wire("in", {"type": "info", "name": speaker, "value": value})
-            return
+        if mtype == "info":
+            msg = safe_info(msg)
+            if self.transport != "sim" and "name" in msg:
+                speaker, active = msg["name"], msg["value"] == "on"
+                if active != (speaker in self._active_speakers):
+                    if active:
+                        self._active_speakers.add(speaker)
+                        self._cancel_silence_timer()
+                    else:
+                        self._active_speakers.remove(speaker)
+                        if not self._active_speakers:
+                            self._arm_silence_timer()
+                    if speaker == "agentSpeaking" and self._end_task:
+                        self._closing_playback = True
+                        self._playback_changed.set()
+        if mtype == "prompt" and (
+            not isinstance(msg.get("last", True), bool) or not isinstance(msg.get("voicePrompt", ""), str)
+        ):
+            return  # malformed hypotheses must never become final flight orders
         if mtype == "prompt" and msg.get("last") is False:
             self._cancel_silence_timer()
             self._partial_active = True
@@ -337,7 +337,7 @@ class FlightLoopSession:
             await self.on_interrupt(msg.get("utteranceUntilInterrupt", ""), int(msg.get("durationUntilInterruptMs", 0) or 0))
         elif mtype == "error":
             safe_desc = str(redact({"description": str(msg.get("description") or "S-band link glitch")}, self._sensitive)["description"])[:120]
-            log.warning("relay error on %s: %s", self.session_id, safe_desc)
+            log.warning("relay error on %s: %s", self.console_id, safe_desc)
             self.ctx.store.add_event(self.session_id, "error", {"code": msg.get("code"), "description": safe_desc})
             await self.broadcast({"type": "relay_error", "description": safe_desc})
             now_mono = time.monotonic()
@@ -461,7 +461,10 @@ class FlightLoopSession:
     async def _recover_from_error(self, reason: str) -> None:
         loop = self.loop or 1
         lang = self.claire_lang if loop == 3 else "en-US"
-        if loop == 3 and lang == "fr-FR":
+        if self.craft.scenario == 2 and loop in (1, 2):
+            callsign = loops_for(2)[loop].callsign
+            line = f"Flight, {callsign}—S-band static. Say again. Hold 3741 until your cut-in and Manifold Charlie isolation."
+        elif loop == 3 and lang == "fr-FR":
             line = "Flight, c'est Claire—ça a coupé sur la boucle ! Répétez, s'il vous plaît."
         elif loop == 3:
             line = "Flight, this is Claire—you broke up on the loop! Say again, please."
@@ -491,8 +494,8 @@ class FlightLoopSession:
             await coro
         except asyncio.CancelledError:
             pass
-        except Exception:
-            log.exception("turn failed on %s", self.session_id)
+        except Exception as exc:
+            log.error("turn failed on %s: %s", self.console_id, type(exc).__name__)
 
     async def wait_idle(self) -> None:
         """Test helper: wait until the in-flight turn and any closing traffic finish."""
@@ -504,7 +507,7 @@ class FlightLoopSession:
         params = msg.get("customParameters") or {}
         sid = msg.get("callSid") or msg.get("sessionId") or f"SIM-{uuid.uuid4().hex[:12]}"
         if self.transport == "sim" and not str(sid).startswith("SIM-"):
-            log.warning("rejected non-SIM session id on /ws/sim: %r", sid)
+            log.warning("rejected non-SIM session id on /ws/sim")
             return
         self.session_id = sid
         self.console_id = sid if str(sid).startswith("SIM-") else self.ctx.store.console_ref(sid)
@@ -799,17 +802,39 @@ class FlightLoopSession:
         self._cancel_silence_timer()
         if self._turn and self._turn is not asyncio.current_task():
             self._turn.cancel()  # a caution callout yields to the end of the mission
-        self._cut_short.clear()
+        self._cut_short = False
+        self._closing_playback = "agentSpeaking" in self._active_speakers
         self._closing_words, self._closing_from = _words(words), len(self.history)
-        events_before = self._agent_speaking_events
         self._closing = asyncio.create_task(self._speak_closing(traffic))
         delay = min(16.0, 2.0 + len(words) / 14.0) * self.ctx.settings.end_delay_scale
-        self._end_task = asyncio.create_task(self._hang_up(delay, frames, events_before))
+        self._end_task = asyncio.create_task(self._hang_up(delay, frames))
 
     async def _speak_closing(self, traffic: Callable[[], Coroutine[Any, Any, None]]) -> None:
         await self._guard(traffic())
 
-    async def _hang_up(self, delay: float, frames: tuple[dict[str, Any], ...], events_before: int = 0) -> None:
+    async def _wait_for_playback(self, delay: float) -> None:
+        """Watch for late starts and gaps between closing lines, with a fixed safety deadline."""
+        loop = asyncio.get_running_loop()
+        fallback = loop.time() + delay
+        deadline = fallback + self._speaker_end_grace_sec
+        while not self._cut_short:
+            self._playback_changed.clear()
+            if not self._closing_playback:
+                until = fallback
+            elif "agentSpeaking" in self._active_speakers:
+                until = deadline
+            else:
+                # A second segment (AGC then Claire, or GNC then Claire) may already be queued.
+                until = min(deadline, loop.time() + 0.15)
+            if until <= loop.time():
+                return
+            try:
+                async with asyncio.timeout_at(until):
+                    await self._playback_changed.wait()
+            except TimeoutError:
+                return
+
+    async def _hang_up(self, delay: float, frames: tuple[dict[str, Any], ...]) -> None:
         debrief = self.craft.debrief()
         for frame in frames:
             await self.broadcast(frame)
@@ -817,20 +842,7 @@ class FlightLoopSession:
         await self.send_state()
         if self._closing:
             await asyncio.wait({self._closing})  # returns whether it finished or was cut off
-        if self.transport != "sim" and "agentSpeaking" in self._active_speakers:
-            grace = max(delay, self._speaker_end_grace_sec) if self.ctx.settings.end_delay_scale > 0 else self._speaker_end_grace_sec
-            waiters = {
-                asyncio.create_task(self._cut_short.wait()),
-                asyncio.create_task(self._agent_speaking_idle.wait()),
-            }
-            _, pending = await asyncio.wait(waiters, timeout=max(0.05, grace), return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-        elif not (self.transport != "sim" and self._speaker_events_seen and self._agent_speaking_events > events_before):
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self._cut_short.wait(), delay)  # let the words play out
+        await self._wait_for_playback(delay)
         self.ended = True
         await self._clear_partial()
         await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": self.craft.outcome, "debrief": debrief})})
@@ -883,6 +895,10 @@ class FlightLoopSession:
         if not text:
             return
         events = self.advance_clock()
+        if self.craft.outcome != "active":
+            # Start terminal traffic before a cancellable transcript broadcast can lose the event.
+            await self._handle_events(events)
+            return
         french = crew.detect_french(text, stt_lang)
         self._record_caller(text, "fr-FR" if french else "en-US")
         await self.broadcast({"type": "transcript", "entry": self.history[-1], "learned": sorted(self.learned)})
@@ -890,21 +906,10 @@ class FlightLoopSession:
         cut, self.cut_pending = self.cut_pending, False
         if cut:
             self._log("voice_cut", {})  # the debrief tells spoken barge-ins from keypad interrupts
-        # The mission can end inside this turn's own clock advance: close it before anything else.
-        if any(e.startswith("los:") for e in events):
-            await self._loss_of_signal()
-            return
-        if any(e.startswith("recovered:") for e in events):
-            await self._recovery()
-            return
-        if self.craft.outcome != "active":
-            if not (self._closing and not self._closing.done()):  # else the closing traffic has the loop
-                await self.say([Segment(f"Loop closed. {self.craft.debrief()}")], 1, speaker="LOOP")
-            return
         if cut and isinstance(self.craft, RcsSpacecraft) and self.craft.take_the_loop():
             self._log("action", {"action": "cut_in"})
         target, rest, held = self._parse_order(text)
-        if target and target != self.loop:
+        if target:
             await self.switch_loop(target, announce=not rest)
             if not rest:
                 return
@@ -993,6 +998,8 @@ class FlightLoopSession:
 
     async def authorize_copilot(self, digits: str, snapshot_id: str) -> str:
         """Step 2 from the second authorizer's keypad. Returns "" on success, else the refusal."""
+        if self.ended or not self.copilot_token or not self.authz.second_required:
+            return "NO BURN TO AUTHORIZE"
         await self._handle_events(self.advance_clock())
         if self.craft.scenario != 1 or self.craft.outcome != "active":
             return "NO BURN TO AUTHORIZE"
@@ -1000,7 +1007,10 @@ class FlightLoopSession:
             return "KEY 3742 THEN PRO (#)"
         if not burn_ready(self.craft):
             return "INTERLOCKS NOT GREEN"
-        result = self._execute(CRITICAL_CODE, via="co-pilot", snapshot_id=snapshot_id or "-")
+        # A delayed submission from an older pad must not invalidate a newer valid readback.
+        if self.authz.snapshot and snapshot_id != self.authz.snapshot.id:
+            return "STALE SNAPSHOT"
+        result = self._execute(CRITICAL_CODE, via="co-pilot", snapshot_id=snapshot_id)
         return "" if result["ok"] else result["missing"][0]
 
     def _plan_rcs(self, craft: RcsSpacecraft, text: str, french: bool, snap: bool, held: str) -> TurnPlan:
@@ -1079,7 +1089,9 @@ class FlightLoopSession:
         # After the outcome an interrupt cuts the sign-off, unless it plainly quotes older speech.
         needle = _words(heard)
         older = bool(needle) and needle not in self._closing_words and any(needle in _words(e["text"]) for e in self.history[: self._closing_from])
-        over_closing = self._end_task is not None and not older
+        if self._end_task is not None and older:
+            return  # a delayed interrupt for another turn must not strike the closing transcript
+        over_closing = self._end_task is not None
         for task in (self._turn, self._closing if over_closing else None):
             if task and not task.done():
                 task.cancel()
@@ -1090,7 +1102,8 @@ class FlightLoopSession:
                 await self._roll_back(heard, duration_ms, cut_t0)
         finally:
             if over_closing:
-                self._cut_short.set()  # FLIGHT talked over the sign-off: hang up now
+                self._cut_short = True
+                self._playback_changed.set()
 
     async def _roll_back(self, heard: str, duration_ms: int, cut_t0: float | None = None) -> None:
         self.snap_next = True
@@ -1194,7 +1207,7 @@ class FlightLoopSession:
             d["buffer"] = ""
             d["comp_acty"] = True
             await self.send_state()
-            if not self.ended:
+            if not self.ended and self.dsky is d and self.craft.outcome == "active":
                 self._execute(code)
             return
         if len(d["buffer"]) >= 4:
@@ -1264,20 +1277,24 @@ class FlightLoopSession:
 
     # ---------------------------------------------------------------- reset
     async def reset(self) -> None:
+        # Retire the old attempt before the first console await, including a pending end frame.
+        self.ended = True
+        self.copilot_token = ""
         self._cancel_silence_timer()
-        await self._clear_partial()
-        pending = [task for task in (self._turn, self._closing, self._end_task) if task and not task.done()]
+        pending = [task for task in (self._turn, self._closing, self._end_task, self._ticker) if task and not task.done()]
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        await self._clear_partial()
         if self.ctx.sessions.get(self.session_id) is not self:
             return
         self._committed, self._closing, self._end_task = False, None, None
         self._consecutive_silence_reprompts = 0
         self._active_speakers.clear()
-        self._speaker_events_seen = False
-        self._agent_speaking_events = 0
-        self._agent_speaking_idle.set()
+        self._closing_playback = self._cut_short = False
+        self._playback_changed.clear()
+        self._held = self._keyed = ""
+        self._prompt_at = self._turn_at = None
         self.latency.silence_reprompts = 0
         self.craft = new_craft(self.craft.scenario)
         self.loop, self.prev_loop = 1, 1
@@ -1291,8 +1308,7 @@ class FlightLoopSession:
         self.snap_next = False
         self.ended = False
         self._last_tick = time.monotonic()
-        if self._ticker is not None and self._ticker.done():
-            self._ticker = None
+        self._ticker = None
         self._start_ticker()
         self.ctx.store.add_transcript(self.session_id, self.craft.to_dict()["met_str"], "LOOP", 0, "en-US", "system", "MISSION RESET · SIM RESTART FROM MET 104:12:08")
         self.ctx.store.add_event(self.session_id, "reset", {"wire_id": self.ctx.store.last_wire_id(self.session_id)})
@@ -1306,6 +1322,7 @@ class FlightLoopSession:
         if self.ctx.sessions.get(self.session_id) is not self:
             return
         self.ended = True
+        self.copilot_token = ""
         self._cancel_silence_timer()
         self._partial_active = False
         for t in (self._turn, self._closing, self._ticker, self._end_task):

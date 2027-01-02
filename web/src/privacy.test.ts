@@ -97,3 +97,14 @@ describe("shared redactor", () => {
     expect(redactKeystrokes("5 5 5 0 1 9 9")).toBe(PHONE_MASK);
   });
 });
+
+it("masks Gemini keys and Twilio app and relay identifiers in every debrief export", () => {
+  const secrets = ["AI\u200bza" + "test_only-".repeat(4), "AP" + HEX, "VX" + HEX];
+  const d = record(secrets.join(" "), "4 3742#");
+  for (const render of [sheet, markdown, copied]) {
+    const text = render(d);
+    expect(text).not.toContain("test_only");
+    expect(text).not.toContain(HEX);
+    expect(text).toContain("3742#");
+  }
+});

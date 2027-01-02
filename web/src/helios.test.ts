@@ -261,11 +261,12 @@ describe("browser ConversationRelay emulator", () => {
     (globalThis as unknown as { window: unknown }).window = globalThis;
     const sent: Record<string, unknown>[] = [];
     const speech: (string | null)[] = [];
+    const onEnd = vi.fn();
     const voice = new OsVoice({ speak() {}, cancel() {} }, (t) => t);
-    const relay = new SimRelay("ws://x/ws/sim", "SIM-t", "browser:t", { onSpeech: (s) => speech.push(s ? s.revealed : null), onStatus: () => {} }, voice, () => Promise.resolve());
+    const relay = new SimRelay("ws://x/ws/sim", "SIM-t", "browser:t", { onSpeech: (s) => speech.push(s ? s.revealed : null), onStatus: () => {}, onEnd }, voice, () => Promise.resolve());
     relay.ws = { readyState: 1, send: (d: string) => sent.push(JSON.parse(d)), close() {} } as unknown as WebSocket;
     relay.cps = 10;
-    return { relay, sent, speech };
+    return { relay, sent, speech, onEnd };
   }
 
   it("reports exactly the heard prefix on CUT IN", async () => {
@@ -293,6 +294,20 @@ describe("browser ConversationRelay emulator", () => {
     expect(sent[1]).toMatchObject({ voicePrompt: "Claire, respire.", lang: "fr-FR", last: true });
     relay.dtmf("4");
     expect(sent[2]).toEqual({ type: "dtmf", digit: "4" });
+  });
+
+  it.each(["reset", "barge", "close"])("handles queued end and partial speech during %s", async (action) => {
+    const { relay, onEnd, speech } = rig();
+    relay.receive({ type: "play", source: "beep.wav" });
+    relay.receive({ type: "text", token: "discard me ", last: false });
+    relay.receive({ type: "end" });
+    if (action === "reset") relay.silence();
+    else if (action === "close") relay.close();
+    else expect(relay.interrupt()).toBe(false); // between speech segments
+    relay.receive({ type: "text", token: "Fresh.", last: true });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(onEnd).toHaveBeenCalledTimes(action === "barge" ? 1 : 0);
+    expect(speech.filter(Boolean).at(-1)).toBe(action === "close" ? undefined : "Fresh.");
   });
 
   it("reports busy through speech and until the queue drains", async () => {

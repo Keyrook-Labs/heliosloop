@@ -28,7 +28,7 @@ SCHEMA = "heliosloop.audit/v1"
 MASK = "••••"
 PHONE_REDACTED = "[PHONE REDACTED]"
 MIN_SECRET_LEN = 6  # masking a shorter configured value would eat ordinary words
-WIRE_TYPES = ("setup", "prompt", "interrupt", "dtmf", "text", "play", "language", "config", "end")
+WIRE_TYPES = ("setup", "prompt", "interrupt", "dtmf", "info", "text", "play", "language", "config", "end")
 # Caller and agent speech is stored as sent, like the transcript, and redacted on export, where a
 # number split across streamed tokens can be seen whole. Other frames are redacted before writing.
 SPEECH_FRAMES = ("prompt", "interrupt", "text")
@@ -46,6 +46,7 @@ _CALL_KEYS = frozenset({"callsid", "parentcallsid"})
 _CREDENTIALS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<![A-Za-z0-9])AC[0-9a-fA-F]{8,}"), "AC" + MASK),  # account SID
     (re.compile(r"(?<![A-Za-z0-9])SK[0-9a-fA-F]{8,}"), "SK" + MASK),  # API key SID
+    (re.compile(r"(?<![A-Za-z0-9])(?:AP|VX)[0-9a-fA-F]{16,}"), MASK),
     (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{4,}"), "sk-" + MASK),  # LLM API keys
     (re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{20,}"), "AIza" + MASK),  # Gemini API keys
     (re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{32}(?![A-Za-z0-9])"), MASK),  # bare auth token
@@ -62,7 +63,7 @@ _CAPTION_URL = re.compile(
     r"(?i)\b(?:[a-z][\w+.-]*://|https?:/{0,2}|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}\b)[^\s<>]*"
 )
 _CAPTION_CREDENTIAL = re.compile(
-    r"(?<![A-Za-z0-9])(?:[A-Z]{2}[0-9a-fA-F]{32}|(?:AC|CA|SK|AP)[0-9a-fA-F]+|CA…[0-9a-fA-F]{4}|sk-[\w-]*|[0-9a-fA-F]{16,})"
+    r"(?<![A-Za-z0-9])(?:[A-Z]{2}[0-9a-fA-F]{32}|(?:AC|CA|SK|AP|VX)[0-9a-fA-F]+|CA…[0-9a-fA-F]{4}|(?:sk-|AIza)[\w-]*|[0-9a-fA-F]{16,})"
 )
 # Telemetry, MET stamps (104:12:08), DSKY keystrokes and session ids must not match.
 _PHONE = re.compile(
@@ -340,6 +341,16 @@ def redact_entry(entry: dict[str, Any], configured: Secrets = ()) -> dict[str, A
 
 
 # ------------------------------------------------------------------ wire log
+def safe_info(frame: dict[str, Any]) -> dict[str, str]:
+    """Only the two subscribed speaker signals and the simulator drill carry data we use."""
+    name, value = frame.get("name"), frame.get("value")
+    if name in ("agentSpeaking", "clientSpeaking") and value in ("on", "off"):
+        return {"type": "info", "name": name, "value": value}
+    if frame.get("event") == "silence_timeout":
+        return {"type": "info", "event": "silence_timeout"}
+    return {"type": "info"}
+
+
 def _attempt_rows(rows: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Frames of the current attempt (the debrief's scope), always led by the call's setup frame."""
     cut = max((e["payload"].get("wire_id", 0) for e in events if e["type"] == "reset"), default=0)
@@ -382,7 +393,8 @@ def redact_heard(heard: str, spoken: list[tuple[str, list[Span]]], configured: S
 
 def _redact_speech(rows: list[dict[str, Any]], configured: Secrets) -> list[dict[str, Any]]:
     """Copies of the frames with each streamed reply redacted as one utterance."""
-    frames = [dict(r["frame"]) for r in rows]
+    # Older recordings can contain arbitrary nested info payloads. Keep their sequence positions.
+    frames = [safe_info(f) if f.get("type") == "info" else dict(f) for f in (r["frame"] for r in rows)]
     streaming: list[int] = []  # indexes of the text frames in the reply still open
     spoken: list[tuple[str, list[Span]]] = []
 

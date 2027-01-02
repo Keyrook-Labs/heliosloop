@@ -95,7 +95,7 @@ export class SimRelay {
 
   close(): void {
     this.closedByUser = true;
-    this.flush();
+    this.silence();
     this.ws?.close();
   }
 
@@ -146,8 +146,7 @@ export class SimRelay {
   interrupt(): boolean {
     const cur = this.current;
     if (!cur) {
-      this.queue = this.queue.filter((q) => q.kind === "lang");
-      this.emitQueue();
+      this.flush();
       return false;
     }
     const elapsed = performance.now() - cur.start;
@@ -158,6 +157,7 @@ export class SimRelay {
   }
 
   receive(frame: WireFrame): void {
+    if (this.closedByUser) return;
     switch (frame.type) {
       case "text": {
         this.pending += String(frame.token ?? "");
@@ -184,15 +184,16 @@ export class SimRelay {
 
   /** Drop local playback without reporting an interrupt (used by Reset Mission). */
   silence(): void {
-    this.flush();
+    this.flush(true);
   }
 
   private emitQueue(): void {
     this.cb.onQueue?.(this.queue.flatMap((q) => (q.kind === "speech" ? [q.text] : [])));
   }
 
-  private flush(): void {
-    this.queue = this.queue.filter((q) => q.kind === "lang" || q.kind === "end");
+  private flush(retireAttempt = false): void {
+    this.pending = "";
+    this.queue = this.queue.filter((q) => q.kind === "lang" || (!retireAttempt && q.kind === "end"));
     this.emitQueue();
     this.voice.cancel();
     if (this.current) {

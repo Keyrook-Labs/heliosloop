@@ -1,6 +1,6 @@
 # HELIOS LOOP
 
-**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.7.0` · `763/763` automated tests PASS: `401` pytest + `362` Vitest).
+**A voice-first mission control crisis you fly from a telephone.** Track 2 entry (The Voice-First NPC) for the Twilio Voice AI Hackathon (`v2.7.1` · `813/813` automated tests PASS: `445` pytest + `368` Vitest).
 
 ## Visual Showcase
 
@@ -24,9 +24,11 @@
 
 ![HELIOS LOOP Protocol Inspector after triggering LINE GLITCH: inbound ConversationRelay error frame redacted, EECOM S-band static recovery spoken with DSKY fallback, and waterfall showing RECOVERED count](docs/screenshot-glitch-recovery.png)
 
-## New in v2.7.0
+## New in v2.7.1
 
-- **Live-Call ConversationRelay `partialPrompts="true"`, `partialPromptOnHangup="false"`, and `events="speaker-events"` Playback Sync.** `/twiml/voice` now enables real-time interim captions and Twilio speaker events (`agentSpeaking` / `clientSpeaking`) on live phone calls. Silence radio-checks pause while either Flight or an Apollo loop is speaking and re-arm cleanly once both stop; mission closing sign-offs coordinate `{"type": "end"}` with `agentSpeaking="off"` (with bounded safety timeout fallback) so final splashdown/LOS debrief audio is never cut short. Error-frame pre-truncation redaction also scrubs `www.` URLs and `VX`/`AP` SIDs alongside `AC`/`CA`/`SK`/`sk-`/`AIza` credentials (`763/763` automated tests PASS: `401` pytest + `362` Vitest).
+- **ConversationRelay playback.** Live calls use `partialPrompts="true"`, `partialPromptOnHangup="false"` and `events="speaker-events"`. Radio checks pause while either party speaks. Closing traffic listens for late playback starts and brief gaps between speakers. Missing events have a bounded timeout. Reset and disconnect cancel the pending hangup.
+- **Gemini voice turns.** The relay filters thought parts, reassembles fragmented SSE events and masks streamed credentials. If no speakable text arrives within five seconds, the active crew member gives the scripted response.
+- **Flight controls.** Snapshot readbacks recognize whole spoken digits and reject conflicting numbers. A stale co-pilot submission leaves a newer readback intact. In Scenario 02, a question about isolation or an order naming conflicting quads leaves the valves alone.
 
 ## New in v2.5.2
 
@@ -115,7 +117,7 @@ The TEI burn takes two acts, in order, against one snapshot:
 
 The snapshot goes stale if CO2 rises 0.5 mmHg, Bus B drops 0.3 V, O2 drops 1.5 %, ΔV drops 1.0 m/s, a procedure state changes, or 90 seconds pass. Telemetry that improves does not void it. A missing or stale readback refuses the burn (`PROG ALARM · TWO-PERSON`), and FIDO says what to read back, with a fresh snapshot if the old one is void. A hold ("cancel the burn") voids the readback.
 
-**Second authorizer.** Press **+ CO-PILOT** on the procedure card. It copies a link that opens a keypad page on another phone or tab, showing the snapshot and the state of step 1. From then on the caller's own `3742#` is refused and only the co-pilot's counts. For a live call the link needs `CONSOLE_API_KEY`; with `PUBLIC_BASE_URL` set it works from any device. It expires when the call ends or the mission resets.
+**Second authorizer.** Press **+ CO-PILOT** on the procedure card. It copies a link that opens a keypad page on another phone or tab, showing the snapshot and the state of step 1. From then on the caller's own `3742#` is refused and only the co-pilot's counts. For a live call the link needs `CONSOLE_API_KEY`; with `PUBLIC_BASE_URL` set it works from any device. The browser sends the link token in the `X-Copilot-Token` header. The link expires on disconnect or reset. After a reconnect, mint a fresh link for the second authorizer.
 
 The seal (snapshot, readback hash, DTMF timestamp, `MATCH VERIFIED`) appears on the procedure card and the recovery banner, and in the debrief, Copy Mission Log, the Markdown report and the JSON audit (`authorization`).
 
@@ -177,7 +179,7 @@ All settings come from environment variables; see [.env.example](.env.example). 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | `mock` | `mock` (offline, deterministic), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`) |
+| `LLM_PROVIDER` | `auto` | Uses the first configured provider in order of `anthropic`, `openai`, `gemini`, then falls back to `mock`. Select any of these explicitly to pin the provider. |
 | `TTS_VOICE_GNC` | `en-US-Neural2-J` | Scenario 02's loop 1 voice |
 | `TWILIO_VALIDATE_SIGNATURE` | `true` | HMAC-SHA1 check on `/twiml/*` and the `/ws/relay` handshake |
 | `CONSOLE_API_KEY` | empty | Gates `/ws/console/live`, real-call session APIs, `/api/call/outbound`, the audit export for every session (simulator ones included) and co-pilot links for live calls (header `X-Console-Api-Key` or WS subprotocol `auth.<key>`). **Set it on any public deployment.** |
@@ -193,7 +195,7 @@ Gameplay never depends on the LLM. Intents, negation, authorization and spacecra
 | JSON audit export | `•••• 0142` | `CA…1a2b` | `AC`/`SK` SIDs, tokens, keys and configured secrets masked |
 | Debrief sheet, Copy Mission Log, A4, Markdown | `‹PHONE REDACTED›` | `CA…1a2b` | Credentials `‹SECRET REDACTED›` |
 
-A number is caught when written, spoken digit by digit ("five five five zero one nine nine", English or French), keyed on the pad, streamed across tokens, or split with zero-width, variation-selector, filler or Unicode tag characters. Names are not detected, nor are fewer than seven digits. The SQLite database, and an LLM provider if you enable one, still see the caller's words as spoken.
+A number is caught when written, spoken digit by digit ("five five five zero one nine nine", English or French), keyed on the pad, streamed across tokens, or split with zero-width, variation-selector, filler or Unicode tag characters. Names are not detected, nor are fewer than seven digits. SQLite stores final transcripts. Enabled providers receive conversation history. Gemini requests mask recognized credentials and phone numbers first.
 
 ## API
 
@@ -212,14 +214,14 @@ A number is caught when written, spoken digit by digit ("five five five zero one
 | `GET` | `/api/sessions/{id}/audit` | Redacted `heliosloop.audit/v1` download. Whenever `CONSOLE_API_KEY` is set it is required: 401 without it, 403 if wrong |
 | `POST` | `/api/sessions/{id}/reset` | Restart the crisis at MET 104:12:08 |
 | `POST` | `/api/sessions/{id}/copilot` | Turn on two-person mode and mint a co-pilot link. Live calls need `CONSOLE_API_KEY` |
-| `GET` | `/api/copilot/{token}` | The co-pilot's view: snapshot, readback state, seal |
-| `POST` | `/api/copilot/{token}/authorize` | `{ "digits": "3742#", "snapshot_id": "SNAP-…" }`. 409 with the reason if refused. Rate-limited |
+| `GET` | `/api/copilot` | Requires `X-Copilot-Token`. The co-pilot's view: snapshot, readback state, seal |
+| `POST` | `/api/copilot/authorize` | Requires `X-Copilot-Token`. `{ "digits": "3742#", "snapshot_id": "SNAP-…" }`. 409 with the reason if refused. Rate-limited |
 
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                   # 401 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 362 Vitest tests
+.venv/bin/pytest -q                                   # 445 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 368 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py      # six screenshots plus layout and live-feed checks (headless Chrome, --mute-audio; a few minutes)
 ```
 

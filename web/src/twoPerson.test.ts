@@ -9,7 +9,7 @@ import { DebriefSheet } from "./components/DebriefModal";
 import { ProcedureLedger } from "./components/ProcedureLedger";
 import { TwoPersonControl } from "./components/TwoPersonControl";
 import { banner, LISTENING_LEGEND } from "./lib/banner";
-import { authorizeCopilot, createCopilotLink, padKey } from "./lib/copilot";
+import { authorizeCopilot, createCopilotLink, fetchCopilot, padKey } from "./lib/copilot";
 import { blankDebrief, teletype, TTY_COLUMNS, type Debrief } from "./lib/debrief";
 import { debriefMarkdown } from "./lib/debriefExport";
 import { DEMO_RESCUE, runDemo, type DemoDriver } from "./lib/demo";
@@ -69,8 +69,8 @@ describe("two-person slip on the procedure card", () => {
 
   it("offers the co-pilot link only while the server still honours it", () => {
     expect(slip(PROPOSED, "", () => {})).toContain("+ CO-PILOT");
-    expect(slip({ ...PROPOSED, copilot: true }, "https://h.test/?copilot=t")).toContain('href="https://h.test/?copilot=t"');
-    expect(slip({ ...PROPOSED, copilot: false }, "https://h.test/?copilot=t", () => {})).not.toContain("href");
+    expect(slip({ ...PROPOSED, copilot: true }, "https://h.test/#copilot=t")).toContain('href="https://h.test/#copilot=t"');
+    expect(slip({ ...PROPOSED, copilot: false }, "https://h.test/#copilot=t", () => {})).not.toContain("href");
   });
 
   it("stamps step 03 and takes the cross-link hint's place, giving it back when a step is selected", () => {
@@ -152,15 +152,15 @@ describe("second authorizer's client", () => {
 
   it("mints a link with the console key and prefers the server's public URL", async () => {
     const seen: [string, RequestInit][] = [];
-    let body: object = { path: "/?copilot=t", url: "" };
+    let body: object = { path: "/#copilot=t", url: "" };
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       seen.push([url, init]);
       return { ok: true, json: async () => body };
     });
-    expect(await createCopilotLink("CALL-1a2b-x", "k3y", "http://localhost:8000")).toBe("http://localhost:8000/?copilot=t");
+    expect(await createCopilotLink("CALL-1a2b-x", "k3y", "http://localhost:8000")).toBe("http://localhost:8000/#copilot=t");
     expect(seen[0]).toEqual(["/api/sessions/CALL-1a2b-x/copilot", { method: "POST", headers: { "x-console-api-key": "k3y" } }]);
-    body = { path: "/?copilot=t", url: "https://h.test/?copilot=t" };
-    expect(await createCopilotLink("CALL-1a2b-x", "", "http://localhost:8000")).toBe("https://h.test/?copilot=t");
+    body = { path: "/#copilot=t", url: "https://h.test/#copilot=t" };
+    expect(await createCopilotLink("CALL-1a2b-x", "", "http://localhost:8000")).toBe("https://h.test/#copilot=t");
     vi.stubGlobal("fetch", async () => ({ ok: false, status: 403 }));
     await expect(createCopilotLink("CALL-1a2b-x", "", "o")).rejects.toThrow("NEEDS THE CONSOLE KEY");
   });
@@ -173,6 +173,26 @@ describe("second authorizer's client", () => {
     });
     expect(await authorizeCopilot("t", "3742#", "SNAP-T042-7C1E")).toEqual({ ok: false, error: "STALE SNAPSHOT" });
     expect(JSON.parse(sent)).toEqual({ digits: "3742#", snapshot_id: "SNAP-T042-7C1E" });
+  });
+
+  it("keeps the pad token out of the request URL and referrer on reads and writes", async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetch);
+    await fetchCopilot("private-pad");
+    await authorizeCopilot("private-pad", "3742#", SEAL.snapshot_id);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/copilot", "/api/copilot/authorize"]);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init.headers).toMatchObject({ "x-copilot-token": "private-pad" });
+      expect(init.referrerPolicy).toBe("no-referrer");
+    }
+    expect(mainSrc).toContain("location.hash.slice(1)");
+  });
+
+  it("reports an uncertain authorization when the link drops without retrying PRO", async () => {
+    const fetch = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetch);
+    expect(await authorizeCopilot("t", "3742#", SEAL.snapshot_id)).toEqual({ ok: false, error: "LINK LOST · CHECK BURN STATUS" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("gets a page of its own, without the console", () => {

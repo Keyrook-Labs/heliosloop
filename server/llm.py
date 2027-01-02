@@ -7,16 +7,21 @@ mock engine so the voice loop never goes silent.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from contextlib import aclosing
 from typing import Any, AsyncIterator
 
 import httpx
 
+from .audit import configured_secrets, redact_text
 from .config import Settings
 from .crew import LOOPS, Segment, TurnPlan, mock_reply
 
 log = logging.getLogger("helios.llm")
+VOICE_TIMEOUT = 5.0  # maximum wait for speakable Gemini text, even with SSE heartbeats
+
 
 PERSONAS = {
     1: (
@@ -173,11 +178,11 @@ class DialogueEngine:
             else:
                 gen = self._gemini(system, messages)
             async for tok in gen:
-                if tok:
+                if tok and (got_any or tok.strip()):
                     got_any = True
                     yield tok
         except Exception as exc:  # network, auth, rate limit
-            log.warning("LLM provider %s failed: %s", self.provider, exc)
+            log.warning("LLM provider %s failed: %s", self.provider, type(exc).__name__)
         if not got_any:
             text = " ".join(s.text for s in mock_reply(plan, rattled))
             for tok in _chunk(text):
@@ -225,10 +230,12 @@ class DialogueEngine:
                     yield choice.get("delta", {}).get("content") or ""
 
     async def _gemini(self, system: str, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+        sensitive = configured_secrets(self.settings)
+        # Keep credentials out of the request body as well as the URL and error logs.
         contents = [
             {
                 "role": "model" if m["role"] == "assistant" else "user",
-                "parts": [{"text": m["content"]}],
+                "parts": [{"text": redact_text(m["content"], sensitive)}],
             }
             for m in messages
         ]
@@ -245,24 +252,62 @@ class DialogueEngine:
             "x-goog-api-key": self.settings.gemini_api_key,
             "content-type": "application/json",
         }
+        async with aclosing(self._gemini_text(url, body, headers)) as stream:
+            while True:
+                # Never hold a timeout across yield: a slow console send belongs to the caller.
+                async with asyncio.timeout(VOICE_TIMEOUT):
+                    token = await anext(stream, None)
+                if token is None:
+                    return
+                yield token
+
+    async def _gemini_text(self, url: str, body: dict, headers: dict) -> AsyncIterator[str]:
+        sensitive = configured_secrets(self.settings)
+        pending = ""
         async with self._http().stream("POST", url, json=body, headers=headers) as r:
             r.raise_for_status()
-            async for line in r.aiter_lines():
-                if not line.startswith("data:"):
+            async for payload in _sse_data(r):
+                if payload == "[DONE]":
+                    break
+                try:
+                    data = json.loads(payload)
+                except json.JSONDecodeError:
                     continue
-                payload = line[5:].strip()
-                if not payload or payload == "[DONE]":
+                candidates = data.get("candidates") if isinstance(data, dict) else None
+                if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
                     continue
-                data = json.loads(payload)
-                for candidate in data.get("candidates", []):
-                    for part in candidate.get("content", {}).get("parts", []):
-                        text = part.get("text")
-                        if text:
-                            yield text
+                content = candidates[0].get("content")
+                parts = content.get("parts") if isinstance(content, dict) else None
+                if not isinstance(parts, list):
+                    continue
+                for part in parts:
+                    if not isinstance(part, dict) or part.get("thought") or not isinstance(part.get("text"), str):
+                        continue
+                    pending += part["text"]
+                    # TTS cannot retract a credential split across model tokens. Release whole words.
+                    cut = max(pending.rfind(" "), pending.rfind("\n"), pending.rfind("\t")) + 1
+                    if cut and pending[:cut].strip():
+                        yield redact_text(pending[:cut], sensitive)
+                        pending = pending[cut:]
+            if pending.strip():
+                yield redact_text(pending, sensitive)
 
     async def aclose(self) -> None:
         if self._client is not None:
             await self._client.aclose()
+
+
+async def _sse_data(response: httpx.Response) -> AsyncIterator[str]:
+    """HTTPX reassembles bytes/UTF-8 and CRLF. A blank line ends a multi-line SSE event."""
+    fields: list[str] = []
+    async for line in response.aiter_lines():
+        if line.startswith("data:"):
+            fields.append(line[5:].lstrip(" "))
+        elif not line and fields:
+            yield "\n".join(fields).strip()
+            fields.clear()
+    if fields:
+        yield "\n".join(fields).strip()
 
 
 def _chunk(text: str, size: int = 3) -> list[str]:

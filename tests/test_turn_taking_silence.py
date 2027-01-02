@@ -234,3 +234,12 @@ async def test_live_speaker_events_gate_radio_check_and_closing_end(ctx):
     await asyncio.wait_for(session._end_task, 1.0)
     assert wire.of("end")
 
+
+
+async def test_malformed_partial_flags_never_execute_or_persist_orders(ctx):
+    s, _ = await open_session(ctx, customParameters={"scenario": "2"})
+    for last in ("false", None, 0, [], {}):
+        await s.handle({"type": "prompt", "last": last, "voicePrompt": "Isolate Manifold C"})
+        await s.wait_idle()
+    assert not s.craft.manifold_c_isolated
+    assert not any(r["frame"]["type"] == "prompt" for r in ctx.store.wire_log(s.session_id))

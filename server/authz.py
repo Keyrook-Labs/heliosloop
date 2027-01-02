@@ -34,7 +34,7 @@ VIA_NAMES = {"caller": "FLIGHT CALLER KEYPAD", "co-pilot": "SECOND AUTHORIZER (C
 _SNAPSHOT_WORD = re.compile(r"\b(?:read ?back|snap ?shot|snap|tango|instantan[ée])\b", re.I)
 _CONFIRM = re.compile(r"\b(?:confirm\w*|read ?back|copy|affirm\w*|authori[sz]\w*|approv\w*|concur\w*|verif\w*|go|confirme\w*)\b", re.I)
 _BURN = re.compile(r"\b(?:burn|tei|allumage|3742|37\D{0,8}42|thirty[- ]seven)\b", re.I)
-_QUESTION = re.compile(r"^\W*(?:should|shall|do (?:we|i)|is|are|why|what|which|would|if|can|did)\b", re.I)
+_QUESTION = re.compile(r"^\W*(?:should|shall|do (?:we|i|you)|is|are|why|what|which|would|if|can|could|did)\b", re.I)
 _NUMBER_WORD = (
     r"(?:\d+|zero|oh|o|one|two|three|four|five|fife|six|seven|eight|nine|niner|ten|eleven|twelve|thirteen|fourteen|fifteen|"
     r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
@@ -67,20 +67,23 @@ def burn_ready(craft: Spacecraft) -> bool:
 
 def quoted_snapshot(text: str) -> str:
     """The snapshot number FLIGHT quoted ("042" from "snapshot zero four two"), else ""."""
-    m = _QUOTED.search(text or "")
-    if not m:
+    matches = list(_QUOTED.finditer(text or ""))
+    if len(matches) != 1:
         return ""
-    return digits_of(re.findall(_NUMBER_WORD, m.group(1), re.I))[0]
+    m = matches[0]
+    if re.match(r"(?:hundred|thousand|cent|mille)\b", text[m.end():], re.I):
+        return ""  # do not treat "one hundred" as snapshot 001
+    return digits_of(re.findall(rf"\b{_NUMBER_WORD}\b", m.group(1), re.I))[0]
 
 
 def quotes(quoted: str, number: str) -> bool:
     """"042" or "42" name snapshot 042, and so does "042" run into the verb and noun."""
-    return quoted in (number, str(int(number))) or (quoted.startswith(number) and len(quoted) >= len(number) + 2)
+    return quoted in (number, str(int(number)), number + CRITICAL_CODE)
 
 
 def is_readback(text: str) -> bool:
     """A confirmation that reads the burn back against a snapshot (questions are not)."""
-    return bool(_SNAPSHOT_WORD.search(text) and _CONFIRM.search(text) and _BURN.search(text) and not _QUESTION.match(text))
+    return bool(_SNAPSHOT_WORD.search(text) and _CONFIRM.search(text) and _BURN.search(text) and not _QUESTION.match(text) and "?" not in text)
 
 
 @dataclass(frozen=True)

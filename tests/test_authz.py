@@ -347,7 +347,7 @@ async def test_the_co_pilot_authorizes_the_snapshot_that_was_read_back(ctx):
     assert await s.authorize_copilot("3742", snapshot_id) == "KEY 3742 THEN PRO (#)"
     assert await s.authorize_copilot("3742#", "SNAP-T000-0000") == "STALE SNAPSHOT"
     await s.wait_idle()
-    await readback(s)  # the stale attempt drew a fresh snapshot
+    assert s.authz.snapshot.id == snapshot_id and s.authz.readback  # stale pad did not reset this attempt
     wire.clear()
     assert await s.authorize_copilot("3742#", s.authz.snapshot.id) == ""
     await s.wait_idle()
@@ -380,7 +380,7 @@ def test_co_pilot_link_over_http_and_websockets(settings):
             relay.receive_json()
             assert client.get("/api/copilot/not-a-token").status_code == 404
             link = client.post("/api/sessions/SIM-copilot/copilot").json()
-            assert link["path"] == f"/?copilot={link['token']}"
+            assert link["path"] == f"/#copilot={link['token']}"
             view = client.get(f"/api/copilot/{link['token']}").json()
             assert view["session"] == "SIM-copilot" and view["authz"]["mode"] == "two-person" and not view["ready"]
             early = client.post(f"/api/copilot/{link['token']}/authorize", json={"digits": "3742#", "snapshot_id": "x"})
@@ -398,3 +398,95 @@ def test_live_calls_need_the_console_key_to_mint_a_co_pilot_link(settings, key, 
             phone.receive_json()
             r = client.post("/api/sessions/CA-live-two/copilot", headers={"X-Console-Api-Key": sent} if sent else {})
             assert r.status_code == status
+
+
+@pytest.mark.parametrize(("words", "number"), [
+    ("one four one", "141"), ("nineteen", "19"), ("zero twenty-one", "021"),
+    ("fourteen", "14"), ("one hundred five", ""), ("042 or snapshot 043", ""),
+])
+def test_readback_uses_whole_number_words_and_one_unambiguous_quote(words, number):
+    assert quoted_snapshot("confirm TEI burn snapshot " + words) == number
+
+
+@pytest.mark.parametrize("suffix", ["99", "3741", "37420"])
+def test_extra_digits_are_not_a_snapshot_match(suffix):
+    assert not quotes("042" + suffix, "042")
+
+
+async def test_question_on_already_selected_fido_loop_is_not_a_readback(ctx):
+    s, _ = await ready_session(ctx)
+    await keys(s, "2")
+    await say(s, f"FIDO, can you confirm the burn on snapshot {s.authz.snapshot.number}")
+    assert not s.authz.readback
+    await say(s, f"Confirm TEI burn snapshot {s.authz.snapshot.number}?")
+    assert not s.authz.readback
+
+
+@pytest.mark.parametrize("order", [
+    "Cancel 3742", "Cancel my readback", "Abort, abort!", "Hold, confirm TEI burn snapshot 000",
+])
+async def test_short_or_repeated_cancel_is_synchronous_before_pro(ctx, order):
+    s, _ = await ready_session(ctx)
+    await readback(s)
+    await keys(s, "43742")
+    await s.handle({"type": "prompt", "voicePrompt": order, "last": True})
+    assert s.authz.readback is None and s.authz.snapshot is None
+    await s.handle({"type": "dtmf", "digit": "#"})
+    await s.wait_idle()
+    assert not s.craft.tei_executed and not ctx.store.events(s.session_id, "authorization")
+
+
+async def test_retired_authorizer_cannot_commit_on_a_disconnected_session(ctx):
+    s, _ = await ready_session(ctx)
+    await readback(s)
+    snapshot_id = s.authz.snapshot.id
+    assert await s.authorize_copilot("3742#", snapshot_id) == "NO BURN TO AUTHORIZE"
+    await s.require_second_authorizer()
+    s.stop()
+    assert await s.authorize_copilot("3742#", snapshot_id) == "NO BURN TO AUTHORIZE"
+    assert not s.craft.tei_executed
+
+
+def test_pad_token_is_a_fragment_and_header_and_expires_on_reset(settings):
+    with TestClient(create_app(settings)) as client, client.websocket_connect("/ws/sim") as relay:
+        relay.send_json({"type": "setup", "callSid": "SIM-pad"})
+        relay.receive_json()
+        endpoint = "/api/sessions/SIM-pad/copilot"
+        minted = client.post(endpoint)
+        assert minted.headers["cache-control"] == "no-store"
+        link = minted.json()
+        assert link["url"] == settings.public_base_url + "/#copilot=" + link["token"]
+        headers = {"x-copilot-token": link["token"]}
+        assert client.get("/api/copilot").status_code == 404
+        assert client.get("/api/copilot", headers=headers).json()["session"] == "SIM-pad"
+        assert client.post("/api/copilot/authorize", headers=headers, json={}).status_code == 409
+        assert client.post("/api/sessions/SIM-pad/reset").is_success
+        assert client.post(endpoint).json()["token"] != link["token"]
+        assert client.get("/api/copilot", headers=headers).status_code == 404
+        assert client.post("/api/copilot/authorize", headers=headers, json={}).status_code == 404
+
+
+async def test_link_is_validated_after_an_in_flight_authorization_body(settings):
+    from fastapi import HTTPException
+
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        s, _ = await ready_session(app.state.ctx)
+        token = await s.require_second_authorizer()
+        await readback(s)
+        old_snapshot = s.authz.snapshot.id
+
+        class DelayedRequest:
+            headers = {"x-copilot-token": token}
+            client = None
+
+            async def json(self):
+                await s.reset()
+                await s.require_second_authorizer()
+                return {"digits": "3742#", "snapshot_id": old_snapshot}
+
+        authorize = next(r.endpoint for r in app.routes if r.path == "/api/copilot/authorize")
+        with pytest.raises(HTTPException) as ex:
+            await authorize(DelayedRequest())
+        assert ex.value.status_code == 404
+        assert not s.craft.tei_executed

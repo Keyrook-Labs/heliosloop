@@ -107,3 +107,81 @@ def test_gemini_key_is_scrubbed_from_audit_and_preflight(tmp_path) -> None:
         assert payload["checks"]["llm_provider"]["provider"] == "gemini"
         assert payload["checks"]["llm_provider"]["mode"] == "live"
         assert payload["checks"]["llm_provider"]["ready"] is True
+
+
+def event(*parts):
+    return "data: " + json.dumps({"candidates": [{"content": {"parts": parts}}]}, ensure_ascii=False) + "\n\n"
+
+
+class Fragmented(httpx.AsyncByteStream):
+    def __init__(self, payload, *, stall=False):
+        self.payload = payload.encode()
+        self.stall = stall
+        self.closed = False
+
+    async def __aiter__(self):
+        import asyncio
+
+        for byte in self.payload:
+            yield bytes([byte])
+        if self.stall:
+            await asyncio.Event().wait()
+
+    async def aclose(self):
+        self.closed = True
+
+
+async def gemini_reply(stream, history=None):
+    key = "AIza" + "testonly" * 4
+
+    def handler(request):
+        assert key.encode() not in request.content and key not in str(request.url)
+        return httpx.Response(200, stream=stream)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        engine = DialogueEngine(Settings(llm_provider="gemini", gemini_api_key=key), client)
+        return "".join([part async for part in engine.stream(_sample_plan(), False, history or [])])
+
+
+async def test_gemini_reassembles_utf8_crlf_and_multiline_events_without_thoughts():
+    payload = ": heartbeat\r\n\r\ndata: broken\r\n\r\n"
+    payload += event(None, {"text": 12}, {"text": "private", "thought": True}, {"text": "Reçu, "}).replace(
+        '"parts":', '"parts":\ndata:'
+    ).replace("\n", "\r\n")
+    payload += event({"text": "FLI"}, {"text": "GHT."})
+    payload += "data: [DONE]\n\n" + event({"text": "unreachable"})
+    assert await gemini_reply(Fragmented(payload)) == "Reçu, FLIGHT."
+
+
+async def test_gemini_scrubs_echoes_split_across_events_and_flushes_at_eof():
+    key = "AIza" + "testonly" * 4
+    other = "AIza" + "unconfigured" * 3
+    payload = event({"text": "Copy " + key[:7]}) + event({"text": key[7:] + " " + other[:8]})
+    payload += event({"text": other[8:] + " FLIGHT."}).rstrip()
+    reply = await gemini_reply(Fragmented(payload), [{"kind": "caller", "loop": 1, "text": key}])
+    assert reply.startswith("Copy ") and reply.endswith(" FLIGHT.")
+    assert "testonly" not in reply and "unconfigured" not in reply
+
+
+@pytest.mark.parametrize("spoken", ["", "Copy FLIGHT. "])
+async def test_gemini_timeout_before_or_after_speech(monkeypatch, spoken):
+    from server import llm
+
+    monkeypatch.setattr(llm, "VOICE_TIMEOUT", 0.05)
+    stream = Fragmented(event({"thought": True, "text": "hidden"}, {"text": spoken or "  "}), stall=True)
+    expected = " ".join(seg.text for seg in llm.mock_reply(_sample_plan(), False))
+    assert await gemini_reply(stream) == (spoken or expected)
+    assert stream.closed
+
+
+async def test_gemini_error_logs_do_not_echo_exception_credentials(caplog):
+    key = "AIza" + "synthetic" * 4
+
+    def fail(request):
+        raise httpx.ReadTimeout("private diagnostic " + key, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as client:
+        engine = DialogueEngine(Settings(llm_provider="gemini", gemini_api_key=key), client)
+        reply = "".join([tok async for tok in engine.stream(_sample_plan(), False, [])])
+    assert "ReadTimeout" in caplog.text and key not in caplog.text + reply
+    assert reply == " ".join(seg.text for seg in engine.scripted(_sample_plan(), False))

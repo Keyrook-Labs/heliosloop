@@ -12,7 +12,8 @@ const MIN_PHONE_DIGITS = 7;
 
 // The report strips the whole value.
 const CREDENTIALS: readonly RegExp[] = [
-  /(?<![A-Za-z0-9])(?:AC|SK)[0-9a-fA-F]{8,}/g, // Twilio account and API key SIDs
+  /(?<![A-Za-z0-9])(?:AC|SK|AP|VX)[0-9a-fA-F]{8,}/g, // Twilio identifiers
+  /AIza[0-9A-Za-z_-]{20,}/g, // Gemini API keys
   /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{4,}/g, // LLM API keys
   /(?<![A-Za-z0-9])[0-9a-f]{32}(?![A-Za-z0-9])/g, // bare auth token
   /(?<![A-Za-z0-9])eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g, // JWT

@@ -261,3 +261,35 @@ def test_keyed_masking_leaves_the_missions_own_keys_alone():
     assert shown(events("123123123", 1)) == "123123123"  # loop keys
     assert shown(events("5550199", 1)) == "•" * 7
     assert shown(events("2143214321", 4)) == "•" * 10
+
+
+async def test_relay_logs_never_include_raw_session_or_exception_credentials(ctx, caplog):
+    s, _ = await open_session(ctx, sid=CALL_SID)
+    secret = "AIza" + "synthetic" * 4
+    await s.handle({"type": "error", "description": "fault " + secret})
+    await s.wait_idle()
+
+    async def fail():
+        raise ValueError(secret)
+
+    await s._guard(fail())
+    assert s.console_id in caplog.text and "ValueError" in caplog.text
+    assert CALL_SID not in caplog.text and secret not in caplog.text
+
+
+def test_scrub_gemini_partial_hypotheses_and_twilio_session_or_app_ids():
+    from server.audit import redact_partial_prompt
+
+    for text in ("AIza" + "partial", "VX" + "ab" * 16, "AP" + "cd" * 16):
+        assert text not in redact_partial_prompt("Flight " + text)
+    for prefix in ("VX", "AP"):
+        assert "abcd" not in redact_text(prefix + "abcd" * 8)
+
+
+def test_after_webhook_redacts_both_diagnostic_fields(settings, caplog):
+    key = "AIza" + "synthetic" * 4
+    with TestClient(create_app(settings)) as client:
+        result = client.post("/twiml/after", data={"ErrorCode": key, "ErrorMessage": CALL_SID})
+    assert "<Hangup/>" in result.text
+    assert "conversation relay error" in caplog.text
+    assert key not in caplog.text and CALL_SID not in caplog.text

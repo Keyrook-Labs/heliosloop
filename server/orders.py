@@ -43,7 +43,7 @@ _VERBS = (
 # Objects that are an order on their own: "hold off on the adapter".
 _OBJECTS = (
     r"adapt\w*|bypass\w*|lioh|lithium|scrubber|filter|canisters?|cartridges?|filtre|cartouches?|"
-    r"manifold|quad|collecteur|charlie|tei|burn|allumage|pouss[ée]e|purge"
+    r"manifold|quad|collecteur|charlie|tei|burn|allumage|pouss[ée]e|purge|3742|snap ?shot|read ?back"
 )
 _COMMAND = re.compile(rf"\b(?:{_VERBS}|{_OBJECTS})\b")
 # "it isn't rigged" and "we have no adapter" report the state of things; they order nothing.
@@ -66,7 +66,7 @@ _TARGETS: tuple[tuple[str, str, str, str], ...] = (
     ("lioh", r"lioh|lithium|scrubber|adapt|bypass|filt|cartouche|cartridge|canister", "the LiOH adapter", "on ne touche pas à l'adaptateur"),
     ("manifold", r"manifold|quad|collecteur|charlie", "Manifold C isolation", "on ne ferme pas le collecteur C"),
     ("transfer", r"\baux|transfer", "the aux bank transfer", "pas de transfert"),
-    ("burn", r"burn|\btei\b|ignit|engine|allum|pouss|\bgo\b|\bpoll\b", "the TEI burn", "pas d'allumage"),
+    ("burn", r"burn|\btei\b|ignit|engine|allum|pouss|\bgo\b|\bpoll\b|3742|snap ?shot|read ?back", "the TEI burn", "pas d'allumage"),
     ("bus", r"\bbus\b|\bload\b|fuel cell|shed", "the Bus B load shed", "on garde le bus B"),
     ("cryo", r"cryo|\btank\b|valve|vent", "the Cryo-2 isolation", "on ne touche pas au cryo"),
 )
@@ -99,7 +99,9 @@ def negated_order(text: str) -> str:
         previous = sentence.strip()
         for clause in _CLAUSE.split(sentence):
             clause = clause.strip()
-            if ordered and (_RETRACT.search(clause) or _CUE_ONLY.match(clause) or _FLAT_NO.match(clause)):
+            if _CUE_ONLY.match(clause):
+                return _target(t)
+            if ordered and (_RETRACT.search(clause) or _FLAT_NO.match(clause)):
                 return _target(t)
             for m in _COMMAND.finditer(clause):
                 before = clause[: m.start()]
@@ -113,7 +115,7 @@ def negated_order(text: str) -> str:
             carried = carried or bool(_DANGLING.search(clause))
     if ordered and _RETRACT.search(t):
         return _target(t)
-    return ORDER if _CUE_ONLY.match(t) else ""
+    return ""
 
 
 def held_name(key: str, lang: str = "en-US") -> str:

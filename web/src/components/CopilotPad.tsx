@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { authorizeCopilot, fetchCopilot, padKey, type CopilotView } from "../lib/copilot";
 import { KEYPAD, keyFromKeyboard, playDtmf } from "../lib/dtmf";
 
-/** The second authorizer's page (`?copilot=…`): the snapshot, step 1's state, and a keypad for step 2. */
+/** The second authorizer's page (`#copilot=…`): the snapshot, step 1's state, and a keypad for step 2. */
 export function CopilotPad({ token }: { token: string }) {
   const [view, setView] = useState<CopilotView | null>(null);
   const [buffer, setBuffer] = useState("");
@@ -10,6 +10,7 @@ export function CopilotPad({ token }: { token: string }) {
   const [gone, setGone] = useState("");
   /** The snapshot on screen when the first digit went in: the authorization is bound to it. */
   const bound = useRef("");
+  const sending = useRef(false);
   const viewRef = useRef<CopilotView | null>(null);
   viewRef.current = view;
 
@@ -41,6 +42,7 @@ export function CopilotPad({ token }: { token: string }) {
   const bufferRef = useRef("");
   const press = useCallback(
     async (key: string) => {
+      if (sending.current || viewRef.current?.authz?.seal) return;
       playDtmf(key);
       if (!bufferRef.current) bound.current = viewRef.current?.authz?.snapshot?.id ?? "";
       const next = padKey(bufferRef.current, key);
@@ -50,9 +52,14 @@ export function CopilotPad({ token }: { token: string }) {
       const snapshotId = bound.current;
       bound.current = "";
       setStatus("SENDING…");
-      const res = await authorizeCopilot(token, next.send, snapshotId);
-      setStatus(res.ok ? "AUTHORIZATION ACCEPTED · BURN EXECUTED" : `REFUSED · ${res.error.toUpperCase()}`);
-      await refresh();
+      sending.current = true;
+      try {
+        const res = await authorizeCopilot(token, next.send, snapshotId);
+        setStatus(res.ok ? "AUTHORIZATION ACCEPTED · BURN EXECUTED" : res.error.toUpperCase());
+        await refresh();
+      } finally {
+        sending.current = false;
+      }
     },
     [token, refresh],
   );

@@ -27,7 +27,7 @@ from .telemetry import VoiceLatencyTracker
 from .twilio_io import E164, RateLimiter, build_twiml, build_voice_token, validate_signature
 
 log = logging.getLogger("helios")
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 
 
 def _client_ip(request: Request | WebSocket) -> str:
@@ -234,7 +234,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if params.get("ErrorCode") or params.get("ErrorMessage"):
             log.warning(
                 "conversation relay error on /twiml/after: code=%s msg=%s",
-                params.get("ErrorCode", ""),
+                redact_text(params.get("ErrorCode", ""), configured_secrets(settings)),
                 redact_text(params.get("ErrorMessage", ""), configured_secrets(settings)),
             )
             return Response(
@@ -382,7 +382,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise HTTPException(404, "this co-pilot link has expired")
 
     @app.post("/api/sessions/{session_id}/copilot")
-    async def create_copilot(session_id: str, request: Request) -> dict[str, str]:
+    async def create_copilot(session_id: str, request: Request, response: Response) -> dict[str, str]:
         """Turn on two-person mode and mint the second authorizer's link."""
         session_id = resolve(session_id)
         if session_needs_key(session_id):
@@ -392,12 +392,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not console_key_ok(request.headers, []):
                 raise HTTPException(401, "console key required")
         live = ctx.sessions.get(session_id)
-        if not live or live.craft.scenario != 1:
+        if not live or live.ended or live.craft.scenario != 1 or live.craft.outcome != "active":
             raise HTTPException(404, "no live Scenario 01 session")
         token = await live.require_second_authorizer()
-        path = f"/?copilot={token}"
+        response.headers["Cache-Control"] = "no-store"
+        path = f"/#copilot={token}"  # fragments stay out of HTTP request lines and referrers
         # With a public origin configured, the link also works on the second person's phone.
         return {"token": token, "path": path, "url": settings.public_base_url + path if settings.public_base_url else ""}
+
+    # Browser clients use a header. Retain the original path endpoints for existing API clients.
+    @app.get("/api/copilot")
+    async def get_pad(request: Request) -> JSONResponse:
+        return await get_copilot(request.headers.get("x-copilot-token", ""))
+
+    @app.post("/api/copilot/authorize")
+    async def post_pad(request: Request) -> JSONResponse:
+        return await post_copilot(request.headers.get("x-copilot-token", ""), request)
 
     @app.get("/api/copilot/{token}")
     async def get_copilot(token: str) -> JSONResponse:
@@ -407,15 +417,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_copilot(token: str, request: Request) -> JSONResponse:
         if not copilot_limiter.allow(_client_ip(request)):
             return JSONResponse({"error": "rate limited"}, status_code=429, headers={"Retry-After": "60"})
-        live = copilot_session(token)
         try:
             body = await request.json()
         except (json.JSONDecodeError, ValueError):
             body = None
         body = body if isinstance(body, dict) else {}
+        # Resolve after reading the request. Reset or reconnect can retire a link during that await.
+        live = copilot_session(token)
         refusal = await live.authorize_copilot(str(body.get("digits", "")), str(body.get("snapshot_id", ""))[:40])
         view = live.copilot_view()
-        return JSONResponse({"ok": not refusal, "error": refusal, **view}, status_code=409 if refusal else 200)
+        return JSONResponse({"ok": not refusal, "error": refusal, **view}, status_code=409 if refusal else 200, headers={"Cache-Control": "no-store"})
 
     # ----------------------------------------------------------- websockets
     notices: set[asyncio.Task] = set()

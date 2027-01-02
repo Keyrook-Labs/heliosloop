@@ -66,7 +66,7 @@ def test_preflight_is_secret_free_and_checks_readiness(tmp_path: Path):
         raw = json.dumps(body)
         for secret in (secret_sid, secret_tok, secret_llm, secret_console):
             assert secret not in raw
-        assert body["version"] == VERSION == "2.7.0"
+        assert body["version"] == VERSION == "2.7.1"
         assert body["live_ready"] is True
         assert body["status"] == "live-ready"
         assert body["checks"]["sqlite_write"]["ready"] is True

@@ -167,7 +167,7 @@ class TurnPlan:
 
 
 # ------------------------------------------------------- Scenario 02 intents
-_ISOLATE_VERB = r"(?:isolat\w*|isole[zr]?|close[sd]?|closing|shut\w*|secure[sd]?|kill\w*|cut off|ferme[zr]?|coupe[zr]?)"
+_ISOLATE_VERB = r"(?:isolate|isole[zr]?|close|shut|secure|kill|cut off|ferme[zr]?|coupe[zr]?)"
 _QUAD_C = re.compile(r"\b(?:manifold|quad|collecteur)[\s-]*(?:c|see|sea|charlie)\b|\bc[\s-]+(?:manifold|quad)\b|\bcharlie\b", re.I)
 _OTHER_QUAD = re.compile(r"\b(?:manifold|quad|collecteur)[\s-]*(alpha|alfa|bravo|delta|a|b|d)\b", re.I)
 _ANY_QUAD = re.compile(r"\b(?:manifold|quad|collecteur|jet|thruster)\b", re.I)
@@ -186,7 +186,10 @@ def classify_rcs(loop: int, text: str) -> str:
     t = text or ""
     if negated_order(t):
         return "hold"
-    if re.search(rf"\b{_ISOLATE_VERB}\b", t, re.I) and not _QUESTION.match(t):
+    question = _QUESTION.match(t) or "?" in t or re.match(r"^\W*(?:can|could|did|have) (?:we|you|I)\b", t, re.I)
+    if not question and re.search(rf"\b{_ISOLATE_VERB}\b", t, re.I):
+        if _QUAD_C.search(t) and quad_named(t):
+            return "which"
         if _QUAD_C.search(t):
             return "isolate"
         if quad_named(t):
@@ -363,7 +366,7 @@ def _rcs_reply(plan: TurnPlan) -> list[Segment]:
     trend = " and climbing" if not isolated else (", coming down" if aux else ", holding")
     if plan.loop == 4:
         return [Segment("AGC. Voice not accepted on loop 4. Key verb, noun, then pound. Star clears, star on empty returns.")]
-    if plan.intent == "hold" and plan.loop == 3:
+    if plan.intent == "hold" and plan.loop in (2, 3):
         return [Segment(hold_line(plan.actions.get("hold", ""), plan.lang), plan.lang)]
     if plan.loop == 3:
         return [_rcs_claire(plan)]

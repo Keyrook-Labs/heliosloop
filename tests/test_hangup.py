@@ -230,6 +230,118 @@ async def test_a_late_interrupt_that_quotes_older_speech_does_not_cut_the_sign_o
     s, wire = await open_session(ctx, sid="CA-older")
     await ready_to_burn(s)
     await keys(s, "3742#")
+    before = ctx.store.transcript(s.session_id)
     await s.handle({"type": "interrupt", "utteranceUntilInterrupt": "FLIGHT, EECOM. Master alarm.", "durationUntilInterruptMs": 900})
     await asyncio.sleep(0.05)
     assert not wire.of("end") and not s._end_task.done()
+    assert ctx.store.transcript(s.session_id) == before
+
+
+async def speaker(s, value):
+    await s.handle({"type": "info", "name": "agentSpeaking", "value": value})
+
+
+async def test_late_playback_can_outlast_estimate_and_span_two_segments(ctx):
+    ctx.settings.end_delay_scale = 0.01
+    s, wire = await open_session(ctx)
+    await s._handle_events(s.craft.advance(600))
+    await s.wait_idle()
+    await asyncio.sleep(0)
+    await speaker(s, "on")
+    await asyncio.sleep(0.2)  # beyond even the 16s capped estimate, scaled down
+    assert not wire.of("end")
+    await speaker(s, "off")
+    await asyncio.sleep(0.02)
+    await speaker(s, "on")
+    await asyncio.sleep(0.18)
+    assert not wire.of("end")
+    await speaker(s, "off")
+    await asyncio.wait_for(s._end_task, 1)
+    assert_recorded_and_hung_up(ctx, s, wire, "los")
+
+
+async def test_late_playback_off_shortens_the_estimate_without_repeating_the_debrief(ctx):
+    ctx.settings.end_delay_scale = 1
+    s, wire = await open_session(ctx)
+    await s._handle_events(s.craft.advance(600))
+    await s.wait_idle()
+    await asyncio.sleep(0)
+    await speaker(s, "on")
+    await say(s, "Roger, Houston")
+    assert "Loop closed" not in wire.texts()
+    await speaker(s, "off")
+    await asyncio.wait_for(s._end_task, 1)
+    assert_recorded_and_hung_up(ctx, s, wire, "los")
+
+
+async def test_missing_playback_off_has_a_bounded_fallback(ctx):
+    s, wire = await open_session(ctx)
+    s._speaker_end_grace_sec = 0.05
+    await speaker(s, "on")
+    await s._handle_events(s.craft.advance(600))
+    await asyncio.wait_for(s._end_task, 1)
+    assert_recorded_and_hung_up(ctx, s, wire, "los")
+
+
+@pytest.mark.parametrize("reset", [True, False], ids=["reset", "disconnect"])
+async def test_retiring_a_closing_attempt_leaves_no_waiters_or_stray_end(ctx, reset):
+    ctx.settings.end_delay_scale = 1
+    s, wire = await open_session(ctx)
+    await speaker(s, "on")
+    before = asyncio.all_tasks()
+    await s._handle_events(s.craft.advance(600))
+    await s.wait_idle()
+    await asyncio.sleep(0)
+    closing = s._end_task
+    assert closing and not closing.done()
+    if reset:
+        await s.reset()
+        await s.wait_idle()
+        assert s.craft.outcome == "active" and not s.ended
+    else:
+        s.stop()
+        await asyncio.gather(closing, return_exceptions=True)
+    assert closing.done() and not wire.of("end")
+    assert not (asyncio.all_tasks() - before)
+
+
+async def test_reset_cancels_blocked_signoff_before_clearing_partial(ctx):
+    s, wire = await open_held(ctx, "CA-reset-signoff")
+    await s.handle({"type": "prompt", "last": False, "voicePrompt": "Flight"})
+    wire.hold = "EECOM."
+    await s._handle_events(s.craft.advance(600))
+    await asyncio.wait_for(wire.mid.wait(), 1)
+    closing = s._closing
+
+    async def check_order(frame):
+        if frame["type"] == "partial_prompt":
+            assert closing.done() and s._end_task.done()
+
+    s.broadcast = check_order
+    await s.reset()
+    await s.wait_idle()
+    assert not wire.of("end") and not s._partial_active
+    await s._handle_events(s.craft.advance(600))
+    await s._end_task
+    assert len(wire.of("end")) == 1
+
+
+async def test_pro_in_flight_cannot_execute_on_the_reset_attempt(ctx):
+    s, _ = await open_session(ctx)
+    await keys(s, "42102")
+    paused, resume = asyncio.Event(), asyncio.Event()
+    original = s.send_state
+
+    async def slow_console():
+        paused.set()
+        await resume.wait()
+
+    s.send_state = slow_console
+    pro = asyncio.create_task(s.handle({"type": "dtmf", "digit": "#"}))
+    await asyncio.wait_for(paused.wait(), 1)
+    s.send_state = original
+    await s.reset()
+    resume.set()
+    await pro
+    await s.wait_idle()
+    assert not s.craft.cryo_isolated and s.dsky["last"] is None

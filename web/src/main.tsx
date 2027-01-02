@@ -12,6 +12,6 @@ import App from "./App";
 import { CopilotPad } from "./components/CopilotPad";
 
 // A co-pilot link opens only the second authorizer's pad, never the whole console.
-const copilot = new URLSearchParams(location.search).get("copilot");
+const copilot = new URLSearchParams(location.hash.slice(1)).get("copilot") || new URLSearchParams(location.search).get("copilot");
 
 createRoot(document.getElementById("root")!).render(<StrictMode>{copilot ? <CopilotPad token={copilot} /> : <App />}</StrictMode>);

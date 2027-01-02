@@ -344,3 +344,46 @@ def test_rcs_rescue_over_real_websockets_with_ticker_driven_recovery(settings):
         assert record["grade"] in ("NOMINAL RECOVERY", "MARGINAL") and record["scenario"] == 2
         reset = client.post("/api/sessions/SIM-rcs/reset").json()
         assert reset["craft"]["scenario"] == 2 and reset["craft"]["aux_bank"] is False
+
+
+@pytest.mark.parametrize("order", [
+    "GNC, should we isolate Manifold C", "Isolate Charlie?", "Isolate Manifold A or Manifold C",
+    "Can we isolate Manifold C", "Check Manifold C isolation", "Confirm Manifold C is closed",
+])
+async def test_uncertain_or_mixed_quad_call_does_not_close_charlie(ctx, order):
+    s, _ = await open_rcs(ctx)
+    await say(s, order)
+    assert s.craft.jet_stuck and not s.craft.manifold_c_isolated
+
+
+async def test_fido_acknowledges_rcs_hold_instead_of_recommending_a_valve_change(ctx):
+    s, wire = await open_rcs(ctx)
+    wire.clear()
+    await say(s, "FIDO, hold off on Manifold C")
+    assert s.craft.jet_stuck and "holding off on Manifold C" in wire.texts()
+
+
+@pytest.mark.parametrize(("loop", "callsign"), [(1, "GNC"), (2, "FIDO")])
+async def test_rcs_error_recovery_never_directs_flight_to_the_tei_burn(ctx, loop, callsign):
+    s, wire = await open_rcs(ctx)
+    await keys(s, str(loop))
+    wire.clear()
+    await s.handle({"type": "error", "description": "link lost"})
+    await s.wait_idle()
+    assert callsign in wire.texts() and "3741" in wire.texts()
+    assert "3-7-4-2" not in wire.texts() and "EECOM" not in wire.texts()
+
+
+async def test_recovery_on_a_voice_tick_closes_before_transcript_io(ctx):
+    s, wire = await open_rcs(ctx)
+    s.craft.take_the_loop()
+    s.craft.isolate_manifold_c()
+    s.craft.execute_code("3741")
+    ctx.settings.time_scale = 1
+    s._last_tick -= 15
+    wire.clear()
+    await say(s, "GNC, status")
+    await s._end_task
+    assert s.craft.outcome == "recovered" and len(wire.of("end")) == 1
+    assert s.history[-2]["speaker"] == "GNC" and s.history[-1]["speaker"] == "HELIOS"
+    assert not any(e["kind"] == "caller" for e in s.history)
